@@ -5,3 +5,4 @@
 !static/**
 !assets/
 !assets/logo.svg
+!channels.py

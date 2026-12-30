@@ -2,7 +2,7 @@
 
 # Bazaltix Desk
 
-**0.1.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
+**0.2.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
 
 Служба поддержки для небольшой команды. Клиенты пишут через форму на сайте и следят за обращением по личной ссылке. Операторы работают в общей очереди. Один контейнер, SQLite, без обязательных внешних сервисов.
 
@@ -87,13 +87,68 @@ uvicorn main:app --host 127.0.0.1 --port 8110
 
 Используйте один процесс. Манифест доступен на `/.well-known/bazaltix.json`. Для создания обращения через API отправьте JSON с полями `name`, `subject`, `text` на `POST /api/v1/tickets`. Ответ содержит `id` и секрет `key`. Передайте клиенту ссылку вида `https://support.example.org/widget#KEY`, заменив KEY полученным ключом. Для чтения доступен `GET /api/v1/customer` с заголовком `X-Ticket: KEY`. Не публикуйте ключи в общих каналах.
 
-Почтовый и Telegram-каналы, готовые подключения Forms и CRM запланированы. В 0.1.0 уведомления о новых ответах доступны на странице обращения.
+## Обзор и история
+
+![Показатели команды, каналы и журнал действий](assets/report.png)
+
+Администратору доступен «Обзор» за последние 7, 30 или 90 суток. Верхние карточки относятся к обращениям, созданным за выбранный период. Среднее время первого ответа считается по заявкам, уже получившим публичный ответ. Для импортированных заявок отсчёт начинается с появления в Desk.
+
+Таблица команды считает действия за период, включая ответы на старые обращения. Число обращений с ответом считается отдельно для каждого сотрудника. Два закрытия одного обращения после повторного открытия дают два события. В журнале фиксируются авторы и время действий без текста сообщений. В карточке доступны последние 100 событий по заявке.
+
+При обновлении с 0.1.0 Desk создаёт дополнительные таблицы. Старые заявки и ссылки сохраняются. Журнал и статистика действий команды начинают накапливаться после обновления.
+
+## Подключения по желанию
+
+Сначала запустите Desk. Добавьте нужные строки из [.env.example](.env.example) в уже созданный `.env`, сохранив ADMIN_PASSWORD. Примените изменения командой `./setup.sh`. Для установки на одном Docker-хосте проверьте названия сетей через `docker network ls`. Подключённые приложения должны быть запущены. Для разных серверов вместо переменной NETWORK укажите соответствующий FORMS_URL или CRM_URL вида `https://forms.example.org`, без пути и /api. Используйте только доверенные адреса.
+
+### Forms
+
+```dotenv
+FORMS_NETWORK=bazaltix-forms_default
+FORMS_ID=
+FORMS_PASSWORD=
+```
+
+Укажите ID одной формы из её публичной ссылки и пароль администратора Forms. Это доступ к учётной записи Forms, поэтому ограничьте доступ к файлу настроек. Синхронизация начинается при старте и повторяется через 90 секунд. При первом запуске импортируются до 50 последних ответов, далее только новые ответы и обновления ожидаемых заказов. Для ручной проверки откройте «Обзор» → «Получить ответы Forms».
+
+Повторный импорт того же ID ответа не создаёт дубликат. Файл остаётся в Forms. В карточке обращения можно выпустить личную ссылку и передать её клиенту вручную. Предыдущая ссылка сразу перестаёт действовать. Перед передачей проверьте содержимое обращения и адрес Desk в браузере.
+
+### CRM
+
+```dotenv
+CRM_NETWORK=bazaltix-crm_default
+CRM_KEY=
+```
+
+Создайте отдельный ключ с правами `orders:create` и `orders:status`. Применяйте один и тот же источник при повторной отправке. Оператор выбирает «Создать заказ CRM» и проверяет телефон. Передаются только имя, тема и номер телефона. При отсутствии подтверждения Desk сохраняет исходный запрос и повторяет его с тем же идентификатором. После создания нажмите «Обновить этап».
+
+Если заказ уже отправляется из Forms, создание вручную блокируется. Desk получает ID при синхронизации. В случае ошибки повторите отправку в Forms. Оба приложения должны использовать одну организацию CRM.
+
+### Telegram
+
+Задайте `TELEGRAM_TOKEN` выделенного бота из @BotFather. Для него нужен исходящий доступ к Telegram, без конкурирующего обработчика или активного webhook. Используется long polling. Клиент пишет боту в личном чате, проверяет состояние через `/status`. Новое сообщение после закрытия заводит следующее обращение. Публичный ответ уходит в тот же чат. Группы и вложения Telegram пока не поддерживаются. Заметки остаются в Desk.
+
+### Почта для команды
+
+```dotenv
+SMTP_HOST=smtp.example.org
+SMTP_PORT=465
+SMTP_USER=
+SMTP_PASSWORD=
+SMTP_FROM=desk@example.org
+SMTP_TO=support@example.org
+PUBLIC_URL=https://support.example.org
+```
+
+Используйте SMTP с TLS с начала соединения. Укажите служебного получателя. В уведомлении о новом обращении или сообщении есть номер и, если указан PUBLIC_URL, ссылка в панель с обязательным входом. Текст переписки не пересылается. Входящая почта не обрабатывается.
+
+Telegram и почта используют локальную очередь. После шести неудачных попыток задание останавливается. Устраните причину и нажмите «Повторить отправку» в обзоре. Смена бота или почтового адресата не перенаправляет старые сообщения новому получателю. После сетевого сбоя возможна повторная доставка. Отметка «Настроено» означает наличие конфигурации, успешная доставка проверяется отдельно.
 
 ## English
 
 Bazaltix Desk is a standalone help desk with a Russian interface. Run `./setup.sh` with Docker Compose v2 and OpenSSL. Sign in as `admin` at [localhost:8110](http://127.0.0.1:8110) using the generated password. Keep the .env file private. The [customer form](http://127.0.0.1:8110/widget) issues a private bearer link. Anyone with that link can read and reply to that conversation. Save the link before closing the form.
 
-All agents share one queue. Only administrators manage users and saved replies. Notes and their attachments are staff-only. Published articles appear in the widget. Back up the entire /app/data volume while the service is stopped. Set WIDGET_ORIGIN to the embedding site's origin, use HTTPS and configure rate limits before exposing the service. CRM, Forms, email and Telegram connectors are on the [roadmap](ROADMAP.md#english).
+All agents share one queue. Only administrators manage users and saved replies. Notes and their attachments are staff-only. Published articles appear in the widget. Back up the entire /app/data volume while the service is stopped. Set WIDGET_ORIGIN to the embedding site's origin, use HTTPS and configure rate limits before exposing the service. Version 0.2.0 adds team metrics, an activity log, optional CRM order creation and status, automatic import from one Forms form (up to 50 recent replies on first sync), private Telegram text chats and SMTP alerts for staff. Configure only the required channels in .env and run ./setup.sh again.
 
 ## Bazaltix
 

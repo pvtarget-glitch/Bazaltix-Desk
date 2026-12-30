@@ -1,4 +1,8 @@
 """Bazaltix Desk. One workspace, one process, one SQLite volume."""
+import asyncio
+import json
+import channels
+import httpx
 import base64
 import hashlib
 import os
@@ -23,7 +27,7 @@ DB = ROOT / "data/desk.sqlite"
 PASSWORD = os.getenv("ADMIN_PASSWORD","")
 ORIGIN = os.getenv("WIDGET_ORIGIN","").rstrip("/")
 HOURS = int(os.getenv("RESPONSE_HOURS","4"))
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 sessions = {}
 lock = Lock()
 attempts = {}
@@ -49,7 +53,7 @@ def initialize():
         raise RuntimeError("WIDGET_ORIGIN must be one origin including scheme")
     DB.parent.mkdir(exist_ok=True)
     with database() as db:
-        db.executescript("""
+        db.executescript(channels.SCHEMA + """
         PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS agents(
           id INTEGER PRIMARY KEY, login TEXT UNIQUE, name TEXT, salt BLOB, verifier BLOB,
@@ -72,7 +76,15 @@ def initialize():
 @asynccontextmanager
 async def lifespan(app):
     initialize()
-    yield
+    async with httpx.AsyncClient(timeout=12,trust_env=False) as client:
+        app.state.client = client
+        tasks = channels.start(database,client)
+        try:
+            yield
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
     sessions.clear()
     attempts.clear()
 
@@ -217,6 +229,7 @@ def add_agent(body:Agent,user=Depends(admin)):
         if not db.execute("INSERT OR IGNORE INTO agents(login,name,salt,verifier) VALUES(?,?,?,?)",
                           (body.login,body.name,salt,verifier)).rowcount:
             raise HTTPException(409,"Этот логин уже занят")
+        channels.log(db,user,"agent",detail=body.login)
     return {"ok":True}
 
 
@@ -225,6 +238,7 @@ def disable(uid:int,user=Depends(admin)):
     if uid<=1:
         raise HTTPException(403)
     with database(True) as db:
+        channels.log(db,user,"disable",detail=str(uid))
         db.execute("UPDATE agents SET active=0 WHERE id=?",(uid,))
         db.execute("UPDATE tickets SET agent=NULL,rev=rev+1 WHERE agent=?",(uid,))
     return {"ok":True}
@@ -273,6 +287,7 @@ def create(body:Ticket):
         tid = db.execute("""INSERT INTO tickets(digest,name,contact,subject,category,created,updated,waiting_since)
           VALUES(?,?,?,?,?,?,?,?)""",(digest(key),body.name,body.contact,body.subject,body.category,now,now,now)).lastrowid
         append(db,tid,"client",body.name,body,now)
+        channels.received(db,tid,True)
     return {"id":tid,"key":key}
 
 
@@ -294,7 +309,7 @@ def thread(db,tid,internal=False):
     clause = "" if internal else " AND kind IN ('client','reply')"
     messages = db.execute("""SELECT id,kind,author,body,created,filename FROM messages
                            WHERE ticket=?"""+clause+" ORDER BY id",(tid,))
-    return {**dict(row),"messages":list(map(dict,messages))}
+    return {**dict(row),**(channels.metadata(db,tid) if internal else {}),"messages":list(map(dict,messages))}
 
 
 @app.get("/api/v1/customer")
@@ -309,6 +324,7 @@ def respond(body:Message,tid=Depends(customer)):
     with database(True) as db:
         row = db.execute("SELECT name FROM tickets WHERE id=?",(tid,)).fetchone()
         append(db,tid,"client",row["name"],body,now)
+        channels.received(db,tid)
         db.execute("""UPDATE tickets SET status='active',updated=?,waiting_since=coalesce(waiting_since,?),
                       rev=rev+1 WHERE id=?""",(now,now,tid))
         return thread(db,tid)
@@ -383,12 +399,17 @@ def update(tid:int,body:Update,user=Depends(staff)):
     with database(True) as db:
         if body.agent and not db.execute("SELECT id FROM agents WHERE active=1 AND id=?",(body.agent,)).fetchone():
             raise HTTPException(422,"Выберите активного сотрудника")
+        old = db.execute("SELECT status,priority,category,agent FROM tickets WHERE id=?",(tid,)).fetchone()
         changed = db.execute("""UPDATE tickets SET status=?,agent=?,priority=?,category=?,updated=?,rev=rev+1,
             waiting_since=CASE WHEN ? IN ('waiting','closed') THEN NULL ELSE coalesce(waiting_since,?) END
             WHERE id=? AND rev=?""",(body.status,body.agent or None,body.priority,body.category,now,
                                       body.status,now,tid,body.rev))
         if not changed.rowcount:
             raise HTTPException(409,"Обращение изменилось. Обновите карточку.")
+        changes = {k:v for k,v in body.model_dump(exclude={"rev"}).items() if old[k]!=v}
+        if changes:
+            channels.log(db,user,"closed" if changes.get("status")=="closed" else "update",
+                         tid,json.dumps(changes,ensure_ascii=False))
         return thread(db,tid,True)
 
 
@@ -405,7 +426,11 @@ def reply(tid:int,body:Reply,user=Depends(staff)):
                           (now,tid,body.rev)).rowcount:
             raise HTTPException(409,"Есть изменения. Обновите карточку перед отправкой.")
         append(db,tid,body.kind,user["name"],body,now)
+        channels.log(db,user,body.kind,tid)
         if body.kind=="reply":
+            if body.file and channels.telegram_chat(db,tid):
+                raise HTTPException(422,"В Telegram доступны только текстовые ответы")
+            channels.answered(db,tid,body.text)
             db.execute("""UPDATE tickets SET first_reply=coalesce(first_reply,?),waiting_since=NULL,
                           status='waiting',agent=coalesce(agent,?) WHERE id=?""",(now,user["id"],tid))
         return thread(db,tid,True)
@@ -426,6 +451,7 @@ def articles():
 @app.post("/api/v1/snippets")
 def save(body:Snippet,user=Depends(admin)):
     with database(True) as db:
+        channels.log(db,user,"snippet",detail=body.title)
         db.execute("INSERT INTO snippets(title,body,public) VALUES(?,?,?)",(body.title,body.body,body.public))
     return {"ok":True}
 
@@ -433,5 +459,9 @@ def save(body:Snippet,user=Depends(admin)):
 @app.post("/api/v1/snippets/{sid}/delete")
 def delete(sid:int,user=Depends(admin)):
     with database(True) as db:
+        channels.log(db,user,"delete",detail=str(sid))
         db.execute("DELETE FROM snippets WHERE id=?",(sid,))
     return {"ok":True}
+
+
+channels.install(app,database,staff,admin)

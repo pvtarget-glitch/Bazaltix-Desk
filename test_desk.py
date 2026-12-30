@@ -1,3 +1,6 @@
+import asyncio
+import channels
+import httpx
 import base64
 import secrets
 import tempfile
@@ -15,6 +18,7 @@ class Desk(unittest.TestCase):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         password = secrets.token_hex(18)
         self.enterContext(patch.multiple(main, DB=Path(tmp)/"desk.sqlite", PASSWORD=password))
+        self.enterContext(patch.multiple(channels, BOT="", FORM="", MAIL="", KEY=""))
         self.client = self.enterContext(TestClient(main.app))
         self.auth = self.login("admin",password)
 
@@ -90,3 +94,72 @@ class Desk(unittest.TestCase):
         self.assertEqual(self.client.post("/api/v1/tickets",json=dict(
             name="Имя",subject="Тема",text="вопрос",filename="demo.html",file="YQ==")).status_code,422)
         self.assertEqual(self.client.get("/api/v1/queue",headers=self.auth).json()["items"],[])
+
+    def test_activity(self):
+        path,_ = self.create()
+        for rev,kind in enumerate(("note","reply","reply"),1):
+            self.client.post(path+"/messages",headers=self.auth,json=dict(
+                kind=kind,text="not in journal",rev=rev)).raise_for_status()
+        for rev in (4,5):
+            self.client.post(path,headers=self.auth,json=dict(
+                status="closed",priority="normal",category="other",agent=1,rev=rev)).raise_for_status()
+        report = self.client.get("/api/v1/report",headers=self.auth).json()
+        row = report["people"][0]
+        self.assertEqual((row["notes"],row["handled"],row["replies"],row["closed"]),(1,1,2,1))
+        self.assertEqual(report["totals"]["answered"],1)
+        self.assertNotIn("not in journal",str(report["history"]))
+
+    def test_bot(self):
+        update = dict(update_id=42,message={"chat":{"type":"private","id":9,"first_name":"Анна"},
+                                         "from":{"id":9},"text":"Вопрос"})
+        with patch.object(channels,"BOT","123:test"):
+            with main.database(True) as db:
+                channels.ingest(db,update)
+                channels.ingest(db,update)
+                self.assertEqual(db.execute("SELECT count(*) FROM tickets").fetchone()[0],1)
+            for rev,kind in enumerate(("note","reply"),1):
+                self.client.post("/api/v1/tickets/1/messages",headers=self.auth,
+                                 json=dict(kind=kind,text=kind,rev=rev)).raise_for_status()
+            sent = []
+            async def simulate():
+                def send(req):
+                    sent.append(req.content.decode())
+                    return httpx.Response(200,json={"ok":True,"result":{}})
+                async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+                    while await channels.deliver(main.database,client,"telegram"):
+                        pass
+            asyncio.run(simulate())
+            self.assertEqual(len(sent),2)
+            self.assertIn("reply",sent[-1])
+            self.assertNotIn("note",str(sent))
+
+    def test_email_retry(self):
+        with patch.multiple(channels,HOST="smtp.example.org",SENDER="desk@example.org",MAIL="support@example.org"):
+            self.create()
+            with patch.object(channels,"mail",side_effect=OSError):
+                self.assertFalse(asyncio.run(channels.deliver(main.database,None,"email")))
+            with main.database(True) as db:
+                row = db.execute("SELECT * FROM outbox").fetchone()
+                self.assertEqual(row["attempts"],1)
+                self.assertNotIn("Анна",row["body"])
+                db.execute("UPDATE outbox SET due=0")
+            with patch("smtplib.SMTP_SSL") as smtp:
+                self.assertTrue(asyncio.run(channels.deliver(main.database,None,"email")))
+                smtp.return_value.__enter__.return_value.send_message.assert_called_once()
+
+    def test_forms_import(self):
+        form = dict(title="Форма",fields=[dict(id="n",kind="name")])
+        row = dict(id="ea3b90b2-3032-4c12-9511-6061f949eaa1",order=None,
+                   answers=[["n","Имя","Ирина"]],state="pending")
+        with main.database(True) as db:
+            self.assertEqual(channels.import_row(db,form,row),1)
+            self.assertTrue(channels.metadata(db,1)["pending"])
+            row["order"] = "3727f508-2b89-4324-8bf5-b152f284b580"
+            self.assertEqual(channels.import_row(db,form,row),0)
+            self.assertEqual(channels.metadata(db,1)["order"],row["order"])
+        path = "/api/v1/tickets/1/link"
+        first,second = (self.client.post(path,headers=self.auth).json()["token"] for _ in range(2))
+        self.assertEqual(self.client.get("/api/v1/customer",headers={"X-Ticket":first}).status_code,404)
+        view = self.client.get("/api/v1/customer",headers={"X-Ticket":second}).raise_for_status().json()
+        self.assertNotIn("history",view)
+        self.assertNotIn("order",view)

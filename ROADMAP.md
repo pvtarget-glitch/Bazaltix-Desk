@@ -2,11 +2,12 @@
 
 [README](README.md) · [English](#english) · [Bazaltix](https://github.com/pvtarget-glitch/Bazaltix-Foundation/blob/main/CATALOG.md)
 
-В 0.1.0 работает виджет с личной ссылкой. Далее — почта, Telegram и интеграции с Forms и CRM.
+В 0.2.0 добавлены интеграции Forms и CRM, уведомления команды, личные чаты Telegram, журнал и статистика.
 
 - [x] **1.** Создать очередь тикетов с категориями, приоритетами и исполнителями.
 - [x] **2.** Разделить публичные ответы и внутренние заметки. Добавить вложения и шаблоны ответов.
-- [ ] **3.** Подключить почту и Telegram. Виджет для сайта готов.
+- [x] **3.** Виджет, почтовые уведомления команды и личные текстовые чаты Telegram.
+- [ ] Приём входящей почты и передача вложений через Telegram.
 - [x] **4.** Добавить базу знаний, контроль времени ответа и страницу статуса обращения.
 - [x] **5.** Проверить, что клиент видит только своё обращение и не получает внутренних комментариев.
 
@@ -18,11 +19,12 @@
 
 ## English
 
-Version 0.1.0 includes the widget and private status links. Email, Telegram, Forms and CRM integrations are planned.
+Version 0.2.0 adds Forms and CRM connections, staff notifications, Telegram chats, audit history and reporting.
 
 - [x] **1.** Build a ticket queue with categories, priorities and assignees.
 - [x] **2.** Separate public replies from internal notes. Add attachments and saved replies.
-- [ ] **3.** Connect email and Telegram. The embeddable widget is available.
+- [x] **3.** Widget, email alerts and private Telegram text chats.
+- [ ] Inbound email and Telegram attachments.
 - [x] **4.** Add a knowledge base, response time tracking and a ticket status page.
 - [x] **5.** Verify that customers see only their own tickets and never receive internal notes.
 

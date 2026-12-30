@@ -7,12 +7,13 @@ function authorize(token){
 submit('login',async(fields,form)=>{
   form.reset()
   authorize((await api('login',fields)).token)
-  await load()
+  await startup()
 })
 $('logout').onclick=async()=>{
   try{await api('logout',{})}finally{sessionStorage.removeItem('desk');location.reload()}
 }
 function manage(on){
+  $('report').hidden=true;$('reports').classList.remove('active')
   $('manage').hidden=!on;$('workspace').hidden=on
   $('inbox').classList.toggle('active',!on);$('settings').classList.toggle('active',on)
 }
@@ -48,6 +49,7 @@ async function load(n=offset){
   const data=await api('v1/queue?'+params)
   if(step!==sequence)return
   state=data;offset=n
+  $('reports').hidden=data.user.id!==1
   $('version').textContent='v'+state.version;$('who').textContent=state.user.name
   $('login').hidden=true;$('app').hidden=false
   const owner=$('owner').value
@@ -86,6 +88,8 @@ $('preset').onchange=()=>{
   }
 }
 function draw(t){
+  if(selected?.id!==t.id)$('audit').open=false
+  connections(t)
   selected=t;$('updates').hidden=true
   $('empty').hidden=true;$('detail').hidden=false
   const elapsed=t.first_reply?'Первый ответ за '+Math.ceil((t.first_reply-t.created)/60)+' мин':'Первого ответа пока нет'
@@ -151,10 +155,10 @@ submit('addAgent',async(fields,form)=>{await api('v1/agents',fields);form.reset(
 submit('addSnippet',async(fields,form)=>{await api('v1/snippets',{...fields,public:!!fields.public});form.reset();await load()})
 manage(false)
 const stored=sessionStorage.getItem('desk')
-if(stored){authorize(stored);load()}else $('login').hidden=false
+if(stored){authorize(stored);startup()}else $('login').hidden=false
 $('updates').onclick=()=>openTicket(selected.id,false)
 async function poll(){
-  if(!state||document.hidden||!$('manage').hidden)return
+  if(!state||document.hidden||!$('workspace').hidden)return
   await load()
   const current=selected,step=opening
   if(!current)return
@@ -165,3 +169,109 @@ async function poll(){
   }else draw(ticket)
 }
 setInterval(()=>poll().catch(()=>{}),20000)
+
+async function startup(){
+  await load()
+  const tid=location.hash.match(/^#ticket=(\d+)$/)?.[1]
+  if(tid)await openTicket(Number(tid))
+}
+const actions={created:'Обращение создано',customer:'Сообщение клиента',reply:'Ответ клиенту',note:'Внутренняя заметка',closed:'Закрытие',update:'Изменение',agent:'Добавлен оператор',disable:'Отключён оператор',snippet:'Добавлен шаблон',delete:'Удалён шаблон',sync:'Импорт Forms',link:'Новая личная ссылка',linked:'Привязка CRM',stage:'Этап CRM',export:'Запрос заказа CRM',retry:'Повторная отправка'}
+const stages={new:'Новый',active:'В работе',done:'Выполнен',cancelled:'Отменён'}
+function historyRows(target,events){
+  target.replaceChildren()
+  for(const event of events){
+    let info=event.detail
+    if(info&&['closed','update'].includes(event.action)){
+      const fields=JSON.parse(info)
+      info=Object.entries(fields).map(([k,v])=>k==='agent'?staffName(v):statuses[v]||priorities[v]||categories[v]||v).join(' · ')
+    }
+    const row=el('div','','event')
+    if(event.ticket&&target.id==='journal')row.append(button('#'+event.ticket,async()=>{
+      manage(false);await load();await openTicket(event.ticket)
+    }))
+    row.append(el('span',actions[event.action]||event.action),el('small',date(event.created)+' · '+event.actor))
+    if(info)row.append(el('small',event.action==='stage'?stages[info]||info:info))
+    target.append(row)
+  }
+  if(!events.length)target.append(el('p','Записей пока нет'))
+}
+function connections(t){
+  const box=$('connections')
+  box.replaceChildren()
+  const src={telegram:'Telegram · текстовый чат',forms:'Bazaltix Forms',widget:'Виджет'}
+  box.append(el('small',src[t.source]))
+  historyRows($('history'),t.history)
+  if(t.source==='forms'){
+    box.append(button('Ссылка клиенту',async()=>{
+      if(!confirm('Создать личную ссылку? Предыдущая ссылка перестанет работать. Передайте новую клиенту вручную.'))return
+      const result=await api('v1/tickets/'+t.id+'/link',{})
+      prompt('Скопируйте личную ссылку на обращение #'+t.id,location.origin+'/widget#'+result.token)
+      if(selected===t)await openTicket(t.id,false)
+    }))
+  }
+  if(t.pending){box.append(el('small','Ожидаем номер заказа от Forms'));return}
+  if(t.order)box.append(el('small','CRM · '+t.order+(t.stage?' · '+(stages[t.stage]||t.stage):'')))
+  if(t.crm)box.append(button(t.order?'Обновить этап':t.retry?'Повторить запрос CRM':'Создать заказ CRM',async e=>{
+    let phone=''
+    if(!t.order&&!t.retry){
+      phone=prompt('В CRM будут переданы тема, имя клиента и телефон. Проверьте номер перед созданием заказа.',t.contact.replace(/[ ()-]/g,''))
+      if(!phone)return
+      if(!/^\+?[0-9]{10,15}$/.test(phone))return notice('Номер должен содержать 10–15 цифр')
+    }
+    const target=e.currentTarget
+    target.disabled=true
+    try{
+      const data=await api('v1/tickets/'+t.id+'/crm',{phone})
+      notice('CRM · '+(stages[data.stage]||data.order))
+    }finally{
+      target.disabled=false
+      if(selected===t)await openTicket(t.id,false)
+    }
+  }))
+}
+let page=0,reportSequence=0
+async function report(offset=0){
+  const step=++reportSequence
+  const data=await api('v1/report?days='+$('days').value+'&offset='+offset)
+  if(step!==reportSequence)return
+  page=offset
+  $('older').hidden=!data.more;$('newer').hidden=!page
+  $('metrics').replaceChildren()
+  const totals=data.totals
+  for(const [text,value] of [['Создано',totals.created],['Получили ответ',totals.answered],['Закрыто из созданных',totals.closed],['Первый ответ в среднем',totals.minutes===null?'—':totals.minutes+' мин']]){
+    const card=el('div','','bz-card')
+    card.append(el('small',text),el('strong',value));$('metrics').append(card)
+  }
+  $('agents').replaceChildren()
+  for(const a of data.people){
+    const row=el('tr','')
+    for(const v of [a.name+' · '+a.login,a.handled,a.replies,a.notes,a.closed])row.append(el('td',v))
+    $('agents').append(row)
+  }
+  historyRows($('journal'),data.history)
+  $('channels').replaceChildren()
+  for(const [key,name] of Object.entries({forms:'Forms',crm:'CRM',telegram:'Telegram',email:'Почта'})){
+    const row=el('div','','bar member'),status=data.channels[key]
+    row.append(el('strong',name),el('small',({ok:'На связи',enabled:'Настроено',off:'Выключено',error:'Ошибка связи'})[status],status==='error'?'bz-error':''))
+    const out=data.delivery.find(d=>d.channel===key)
+    if(out)row.append(el('small','Осталось отправить · '+out.queued+' · Остановлено · '+out.failed))
+    $('channels').append(row)
+  }
+  $('syncForms').hidden=data.channels.forms==='off'
+  $('retry').hidden=!data.delivery.some(d=>d.failed)
+}
+$('reports').onclick=()=>{
+  manage(false);$('inbox').classList.remove('active');$('reports').classList.add('active')
+  $('workspace').hidden=true;$('report').hidden=false;report()
+}
+$('older').onclick=()=>report(page+50)
+$('newer').onclick=()=>report(Math.max(page-50,0))
+$('days').onchange=()=>report()
+$('retry').onclick=async()=>{await api('v1/retry',{});await report()}
+$('syncForms').onclick=async()=>{
+  $('syncForms').disabled=true
+  try{
+    const result=await api('v1/forms/sync',{})
+    notice('Новых обращений · '+result.count);await load()
+  }finally{$('syncForms').disabled=false;await report()}
+}

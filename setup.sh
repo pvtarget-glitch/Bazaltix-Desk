@@ -7,6 +7,9 @@ if [ ! -e .env ]; then
   (set -C; printf 'ADMIN_PASSWORD=%s\n' "$password" > .env)
   printf 'Пароль администратора (сохранён в .env)  %s\n' "$password"
 fi
-docker compose up -d --build
+set -- -f compose.yaml
+if grep -q '^CRM_NETWORK=.' .env; then set -- "$@" -f compose.crm.yaml; fi
+if grep -q '^FORMS_NETWORK=.' .env; then set -- "$@" -f compose.forms.yaml; fi
+docker compose "$@" up -d --build
 echo "Bazaltix Desk · панель / · клиентская форма /widget"
-docker compose port desk 8110
+docker compose "$@" port desk 8110
