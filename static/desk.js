@@ -1,5 +1,5 @@
 'use strict'
-let state,selected,mode='reply',filter='',offset=0,searchTimer,sequence=0,opening=0
+let realtime,state,selected,mode='reply',filter='',offset=0,searchTimer,sequence=0,opening=0
 function authorize(token){
   credentials={Authorization:'Bearer '+token}
   sessionStorage.setItem('desk',token)
@@ -14,6 +14,8 @@ $('logout').onclick=async()=>{
 }
 function manage(on){
   $('report').hidden=true;$('reports').classList.remove('active')
+  realtime?.watch(on?null:selected?.id||null)
+  if(!on)realtime?.update()
   $('manage').hidden=!on;$('workspace').hidden=on
   $('inbox').classList.toggle('active',!on);$('settings').classList.toggle('active',on)
 }
@@ -36,6 +38,7 @@ function drawList(){
     top.append(el('small','#'+t.id+' · '+date(t.updated)),el('span',statuses[t.status],'pill '+t.status))
     row.append(top,el('strong',t.subject),el('small',t.name+' · '+staffName(t.agent)))
     if(t.priority!=='normal'||late(t))row.append(el('small',[late(t)?'Ответ просрочен':'',t.priority!=='normal'?priorities[t.priority]+' приоритет':''].filter(Boolean).join(' · '),'bz-warning'))
+    if(t.unread)row.append(el('small','Новых сообщений · '+t.unread,'unread'))
     list.append(row)
   }
   if(!state.items.length)list.append(el('p',total?'Нет совпадений':'Пока нет обращений','pad'))
@@ -89,6 +92,7 @@ $('preset').onchange=()=>{
 }
 function draw(t){
   if(selected?.id!==t.id)$('audit').open=false
+  realtime?.watch(t.id)
   connections(t)
   selected=t;$('updates').hidden=true
   $('empty').hidden=true;$('detail').hidden=false
@@ -158,20 +162,27 @@ const stored=sessionStorage.getItem('desk')
 if(stored){authorize(stored);startup()}else $('login').hidden=false
 $('updates').onclick=()=>openTicket(selected.id,false)
 async function poll(){
-  if(!state||document.hidden||!$('workspace').hidden)return
+  if(!state)return
   await load()
   const current=selected,step=opening
-  if(!current)return
+  if(!current||$('workspace').hidden)return
   const ticket=await api('v1/tickets/'+current.id)
-  if(selected!==current||ticket.rev<=current.rev||step!==opening)return
-  if(changed()||$('reply').inert||$('properties').inert||$('message').value||$('file').value){
-    $('updates').hidden=false
-  }else draw(ticket)
+  if(selected!==current||ticket.rev<current.rev||step!==opening)return
+  if($('reply').inert||$('properties').inert){
+    setTimeout(()=>realtime?.update(),500)
+    return
+  }
+  if(changed()){
+    if(ticket.rev>current.rev)$('updates').hidden=false
+    thread(ticket,true)
+  }else if(ticket.rev!==current.rev||ticket.teamRead!==current.teamRead||ticket.customerRead!==current.customerRead||ticket.order!==current.order){
+    draw(ticket)
+  }
 }
-setInterval(()=>poll().catch(()=>{}),20000)
-
+$('message').oninput=()=>{if(mode==='reply'&&$('message').value)realtime?.type()}
 async function startup(){
   await load()
+  realtime=liveChat({team:true,root:$('workspace'),hello:()=>({token:sessionStorage.getItem('desk')}),refresh:poll})
   const tid=location.hash.match(/^#ticket=(\d+)$/)?.[1]
   if(tid)await openTicket(Number(tid))
 }
@@ -261,7 +272,7 @@ async function report(offset=0){
   $('retry').hidden=!data.delivery.some(d=>d.failed)
 }
 $('reports').onclick=()=>{
-  manage(false);$('inbox').classList.remove('active');$('reports').classList.add('active')
+  manage(false);realtime?.watch(null);$('inbox').classList.remove('active');$('reports').classList.add('active')
   $('workspace').hidden=true;$('report').hidden=false;report()
 }
 $('older').onclick=()=>report(page+50)

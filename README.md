@@ -2,7 +2,7 @@
 
 # Bazaltix Desk
 
-**0.2.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
+**0.3.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
 
 Служба поддержки для небольшой команды. Клиенты пишут через форму на сайте и следят за обращением по личной ссылке. Операторы работают в общей очереди. Один контейнер, SQLite, без обязательных внешних сервисов.
 
@@ -35,9 +35,28 @@ cd Bazaltix-Desk
 
 Шаблон можно вставить в ответ и отредактировать до отправки. Отметка «Опубликовать в виджете для всех» делает текст общедоступной статьёй. Публикуйте только материалы без данных клиентов.
 
-### Время ответа
+## Переписка в реальном времени
 
-Очередь и открытая карточка обновляются каждые 20 секунд, клиентская страница каждые 15 секунд. При наличии черновика Desk предложит загрузить изменения вручную. Одновременная правка устаревшей версии отклоняется.
+Откройте диалог в двух окнах под разными ролями. «На связи» означает, что подключён WebSocket. При наборе ответа собеседник видит «Печатает…». Для отправки нажмите Ctrl+Enter или ⌘+Enter. Обычный Enter вставляет новую строку.
+
+«Отправлено» означает, что сервер сохранил сообщение. «Прочитано» появляется, когда последнее входящее сообщение видно в открытом диалоге на активной вкладке. Операторы делят отметку прочтения. Клиент не видит внутренние заметки и индикатор их набора. Для Telegram подтверждения прочтения не предусмотрены. Входящие сообщения не стирают набираемый ответ. При одновременной правке свойств сервер отклоняет устаревшую версию.
+
+Звук и системные уведомления включаются по отдельности. Браузер должен разрешить уведомления. Они приходят по WebSocket при открытой фоновой вкладке без текста сообщения. При разрыве соединения включается «Автообновление» раз в 5 секунд на видимой вкладке. После переподключения история загружается с сервера. Для отправки нужен доступ к HTTP API.
+
+Используйте один процесс Uvicorn на установку. Для Nginx добавьте в соответствующий блок server правило для WebSocket, сохранив существующие настройки доступа и HTTPS.
+
+```nginx
+location ^~ /api/live {
+    proxy_pass http://127.0.0.1:8110;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 75s;
+}
+```
+
+### Время ответа
 
 Таймер идёт от первого сообщения без ответа. Заметки его не останавливают. Публичный ответ переводит обращение в «Ждём клиента». В этом состоянии и после закрытия таймер отключён. Рабочие часы и выходные пока не учитываются.
 
@@ -149,6 +168,8 @@ Telegram и почта используют локальную очередь. �
 Bazaltix Desk is a standalone help desk with a Russian interface. Run `./setup.sh` with Docker Compose v2 and OpenSSL. Sign in as `admin` at [localhost:8110](http://127.0.0.1:8110) using the generated password. Keep the .env file private. The [customer form](http://127.0.0.1:8110/widget) issues a private bearer link. Anyone with that link can read and reply to that conversation. Save the link before closing the form.
 
 All agents share one queue. Only administrators manage users and saved replies. Notes and their attachments are staff-only. Published articles appear in the widget. Back up the entire /app/data volume while the service is stopped. Set WIDGET_ORIGIN to the embedding site's origin, use HTTPS and configure rate limits before exposing the service. Version 0.2.0 adds team metrics, an activity log, optional CRM order creation and status, automatic import from one Forms form (up to 50 recent replies on first sync), private Telegram text chats and SMTP alerts for staff. Configure only the required channels in .env and run ./setup.sh again.
+
+Version 0.3.0 adds WebSocket updates, typing indicators, read receipts and optional alerts. Use one worker and forward WebSocket upgrades for /api/live. Visible tabs poll every five seconds when disconnected.
 
 ## Bazaltix
 

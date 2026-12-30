@@ -1,6 +1,6 @@
 'use strict'
 const key=location.hash.slice(1)
-let latest=0
+let latest=0,realtime,sequence=0
 function show(data){
   const last=data.messages.at(-1).id
   if(last<latest)return
@@ -8,9 +8,15 @@ function show(data){
   $('ticket').textContent='#'+data.id+' · '+(data.status==='waiting'?'Ожидаем ваш ответ':statuses[data.status])
   $('subject').textContent=data.subject
   $('send').textContent=data.status==='closed'?'Открыть снова и отправить':'Отправить'
-  if(last!==latest){thread(data);latest=last}
+  thread(data);latest=last
+  if(!realtime)realtime=liveChat({root:$('conversation'),team:false,room:data.id,
+    hello:()=>({token:key,widget:true}),refresh})
 }
-async function refresh(){show(await api('v1/customer'))}
+async function refresh(){
+  const step=++sequence,data=await api('v1/customer')
+  if(step===sequence)show(data)
+}
+$('message').oninput=()=>{if($('message').value)realtime?.type()}
 $('refresh').onclick=refresh
 $('copy').onclick=async()=>{
   $('url').select()
@@ -23,13 +29,13 @@ submit('submit',async fields=>{
 })
 window.onhashchange=()=>location.reload()
 submit('reply',async(_,form)=>{
-  show(await api('v1/customer',await message()))
+  const data=await api('v1/customer',await message());sequence++;show(data)
   form.reset()
 })
 if(key){
   credentials={'X-Ticket':key}
   $('url').value=location.href
-  refresh().then(()=>setInterval(()=>{if(!document.hidden)refresh().catch(()=>{})},15000))
+  refresh()
     .catch(e=>{$('new').hidden=false;notice(e.message)})
 }else{
   $('new').hidden=false

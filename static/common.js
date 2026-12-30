@@ -59,9 +59,18 @@ async function message(text='message',file='file'){
   }
   return value
 }
+const observeRead=readObserver()
 function thread(ticket,staff=false){
   const list=$('thread')
+  const bottom=list.dataset.tid!==String(ticket.id)||list.scrollHeight-list.clientHeight-list.scrollTop<52
+  const top=list.scrollTop
+  list.dataset.tid=ticket.id
   list.replaceChildren()
+  let incoming=null
+  const read=staff?ticket.teamRead:ticket.customerRead,other=staff?ticket.customerRead:ticket.teamRead
+  const received=staff?'client':'reply'
+  const unread=ticket.messages.filter(m=>m.kind===received&&m.id>read).length
+  if(!staff)$('unread').textContent=unread?'Новых ответов · '+unread:''
   for(const m of ticket.messages){
     const row=el('article','',m.kind)
     const role=m.kind==='note'?'Внутренняя заметка':m.kind==='reply'?'Поддержка':'Клиент'
@@ -71,7 +80,15 @@ function thread(ticket,staff=false){
       const a=el('a','');a.href=URL.createObjectURL(blob);a.download=m.filename;a.click()
       setTimeout(()=>URL.revokeObjectURL(a.href),30000)
     }))
+    if(m.kind===received&&m.id>read)incoming={row,id:m.id}
+    if(m.kind===(staff?'reply':'client')&&ticket.source!=='telegram'){
+      row.append(el('small',m.id<=other?'✓✓ Прочитано':'✓ Отправлено','receipt'))
+    }
     list.append(row)
   }
-  list.scrollTop=list.scrollHeight
+  list.scrollTop=bottom?list.scrollHeight:top
+  observeRead(incoming?.row,ticket.id+'-'+incoming?.id,async()=>{
+    await api(staff?'v1/tickets/'+ticket.id+'/read':'v1/customer/read',{last:incoming.id})
+    realtime?.update()
+  })
 }

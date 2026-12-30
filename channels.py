@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS outbox(
 
 
 def log(db,user,action,tid=None,detail=""):
+    kind = {"created":"client","customer":"client","reply":"reply"}.get(action,"change")
+    db.notify(tid,kind,action not in ("created","customer","reply","closed","update","link"))
     db.execute("INSERT INTO events(created,ticket,agent,actor,action,detail) VALUES(?,?,?,?,?,?)",
                (int(time.time()),tid,user["id"] if user else None,user["name"] if user else "Система",action,detail))
 

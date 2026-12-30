@@ -31,6 +31,37 @@ class Desk(unittest.TestCase):
                                 contact="private@example.org")).raise_for_status().json()
         return "/api/v1/tickets/"+str(data["id"]),{"X-Ticket":data["key"]}
 
+
+    def test_live_notes_receipts_and_reconnect(self):
+        path,headers = self.create()
+        def subscribe(ws):
+            ws.send_json(dict(token=headers["X-Ticket"], widget=True))
+            self.assertEqual(ws.receive_json(), {"type":"ready"})
+            self.assertFalse(ws.receive_json()["online"])
+
+        def message(kind,rev):
+            data = self.client.post(path+"/messages", headers=self.auth,
+                json=dict(kind=kind,text=kind,rev=rev)).raise_for_status().json()
+            return data["messages"][-1]["id"]
+
+        with self.client.websocket_connect("/api/live") as ws:
+            subscribe(ws)
+            note = message("note",1)
+            ws.send_json({"type":"ping"})
+            self.assertEqual(ws.receive_json(),{"type":"pong"})
+            url = "/api/v1/customer/read"
+            self.assertEqual(self.client.post(url,headers=headers,json=dict(last=note)).status_code,404)
+            reply = message("reply",2)
+            self.assertEqual(ws.receive_json(),dict(type="reply",room=1))
+            self.client.post(url,headers=headers,json=dict(last=reply)).raise_for_status()
+            self.assertEqual(ws.receive_json(),dict(type="read",room=1))
+            self.assertEqual(self.client.get(path,headers=self.auth).json()["customerRead"],reply)
+        missed = message("reply",3)
+        with self.client.websocket_connect("/api/live") as ws:
+            subscribe(ws)
+            items = self.client.get("/api/v1/customer",headers=headers).json()["messages"]
+            self.assertEqual([x["id"] for x in items if x["id"]>=reply],[reply,missed])
+
     def test_isolation(self):
         url,first = self.create()
         _,second = self.create("Олег")

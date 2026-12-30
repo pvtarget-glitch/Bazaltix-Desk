@@ -3,6 +3,8 @@ import asyncio
 import json
 import channels
 import httpx
+import live
+from fastapi import WebSocket
 import base64
 import hashlib
 import os
@@ -27,7 +29,7 @@ DB = ROOT / "data/desk.sqlite"
 PASSWORD = os.getenv("ADMIN_PASSWORD","")
 ORIGIN = os.getenv("WIDGET_ORIGIN","").rstrip("/")
 HOURS = int(os.getenv("RESPONSE_HOURS","4"))
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 sessions = {}
 lock = Lock()
 attempts = {}
@@ -35,13 +37,14 @@ attempts = {}
 
 @contextmanager
 def database(write=False):
-    conn = sqlite3.connect(DB,timeout=10)
+    conn = sqlite3.connect(DB,timeout=10,factory=live.Connection)
     conn.row_factory = sqlite3.Row
     try:
         with conn:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield conn
+        live.hub.committed(conn)
     finally:
         conn.close()
 
@@ -55,6 +58,7 @@ def initialize():
     with database() as db:
         db.executescript(channels.SCHEMA + """
         PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS reads(room INTEGER,team INTEGER,last INTEGER,PRIMARY KEY(room,team));
         CREATE TABLE IF NOT EXISTS agents(
           id INTEGER PRIMARY KEY, login TEXT UNIQUE, name TEXT, salt BLOB, verifier BLOB,
           active INTEGER DEFAULT 1);
@@ -76,6 +80,7 @@ def initialize():
 @asynccontextmanager
 async def lifespan(app):
     initialize()
+    live.hub.loop = asyncio.get_running_loop()
     async with httpx.AsyncClient(timeout=12,trust_env=False) as client:
         app.state.client = client
         tasks = channels.start(database,client)
@@ -86,6 +91,7 @@ async def lifespan(app):
                 task.cancel()
             await asyncio.gather(*tasks,return_exceptions=True)
     sessions.clear()
+    live.hub.loop = None
     attempts.clear()
 
 
@@ -205,6 +211,8 @@ def staff(authorization:str=Header("")):
 def logout(authorization:str=Header("")):
     with lock:
         sessions.pop(authorization.removeprefix("Bearer "),None)
+    if live.hub.loop:
+        live.hub.loop.call_soon_threadsafe(live.hub.publish,{(None,"auth",True)})
     return {"ok":True}
 
 
@@ -238,6 +246,7 @@ def disable(uid:int,user=Depends(admin)):
     if uid<=1:
         raise HTTPException(403)
     with database(True) as db:
+        db.notify(None,"auth",True)
         channels.log(db,user,"disable",detail=str(uid))
         db.execute("UPDATE agents SET active=0 WHERE id=?",(uid,))
         db.execute("UPDATE tickets SET agent=NULL,rev=rev+1 WHERE agent=?",(uid,))
@@ -309,7 +318,8 @@ def thread(db,tid,internal=False):
     clause = "" if internal else " AND kind IN ('client','reply')"
     messages = db.execute("""SELECT id,kind,author,body,created,filename FROM messages
                            WHERE ticket=?"""+clause+" ORDER BY id",(tid,))
-    return {**dict(row),**(channels.metadata(db,tid) if internal else {}),"messages":list(map(dict,messages))}
+    reads = dict(db.execute("SELECT team,last FROM reads WHERE room=?",(tid,)))
+    return {"customerRead":reads.get(0,0),"teamRead":reads.get(1,0),**dict(row),**(channels.metadata(db,tid) if internal else {}),"messages":list(map(dict,messages))}
 
 
 @app.get("/api/v1/customer")
@@ -369,7 +379,9 @@ def queue(q:str="",status:Status|None=None,agent:int|None=None,offset:int=0,user
     where = (" WHERE "+" AND ".join(clauses)) if clauses else ""
     with database() as db:
         db.create_function("fold",1,str.casefold)
-        rows = db.execute("""SELECT id,name,subject,status,priority,category,agent,updated,waiting_since
+        rows = db.execute("""SELECT id,name,subject,status,priority,category,agent,updated,waiting_since,
+            (SELECT count(*) FROM messages WHERE ticket=tickets.id AND kind='client'
+              AND id>coalesce((SELECT last FROM reads WHERE room=tickets.id AND team=1),0)) unread
             FROM tickets"""+where+""" ORDER BY status='closed',priority='urgent' DESC,priority='high' DESC,
             updated DESC,id DESC LIMIT 41 OFFSET ?""",args+[max(0,offset)]).fetchall()
         counts = dict(db.execute("SELECT status,count(*) FROM tickets GROUP BY status"))
@@ -465,3 +477,43 @@ def delete(sid:int,user=Depends(admin)):
 
 
 channels.install(app,database,staff,admin)
+
+
+def socket_user(data):
+    token = data.get("token")
+    if not isinstance(token,str) or not token:
+        raise HTTPException(401)
+    if data.get("widget"):
+        return False,customer(token)
+    staff("Bearer "+token)
+    return True,None
+
+
+@app.websocket("/api/live")
+async def socket(ws:WebSocket):
+    await live.serve(ws,socket_user)
+
+
+class Read(Model):
+    last:int = Field(gt=0,lt=2**53)
+
+
+def mark_read(tid,last,team):
+    with database(True) as db:
+        kind = "client" if team else "reply"
+        if not db.execute("SELECT 1 FROM messages WHERE ticket=? AND id=? AND kind=?",(tid,last,kind)).fetchone():
+            raise HTTPException(404)
+        if db.execute("""INSERT INTO reads VALUES(?,?,?) ON CONFLICT(room,team)
+                         DO UPDATE SET last=excluded.last WHERE excluded.last>reads.last""",(tid,team,last)).rowcount:
+            db.notify(tid,"read")
+    return {"ok":True}
+
+
+@app.post("/api/v1/customer/read")
+def customer_read(body:Read,tid=Depends(customer)):
+    return mark_read(tid,body.last,False)
+
+
+@app.post("/api/v1/tickets/{tid}/read")
+def agent_read(tid:int,body:Read,user=Depends(staff)):
+    return mark_read(tid,body.last,True)
