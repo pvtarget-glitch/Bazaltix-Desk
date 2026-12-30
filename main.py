@@ -1,0 +1,437 @@
+"""Bazaltix Desk. One workspace, one process, one SQLite volume."""
+import base64
+import hashlib
+import os
+import re
+import secrets
+import sqlite3
+import time
+from collections import deque
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+from threading import Lock
+from typing import Literal
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+ROOT = Path(__file__).parent
+DB = ROOT / "data/desk.sqlite"
+PASSWORD = os.getenv("ADMIN_PASSWORD","")
+ORIGIN = os.getenv("WIDGET_ORIGIN","").rstrip("/")
+HOURS = int(os.getenv("RESPONSE_HOURS","4"))
+VERSION = "0.1.0"
+sessions = {}
+lock = Lock()
+attempts = {}
+
+
+@contextmanager
+def database(write=False):
+    conn = sqlite3.connect(DB,timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        with conn:
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield conn
+    finally:
+        conn.close()
+
+
+def initialize():
+    if len(PASSWORD)<16 or not 1<=HOURS<=720:
+        raise RuntimeError("Set ADMIN_PASSWORD (16+ characters) and RESPONSE_HOURS (1–720)")
+    if ORIGIN and not re.fullmatch(r"https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?",ORIGIN):
+        raise RuntimeError("WIDGET_ORIGIN must be one origin including scheme")
+    DB.parent.mkdir(exist_ok=True)
+    with database() as db:
+        db.executescript("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS agents(
+          id INTEGER PRIMARY KEY, login TEXT UNIQUE, name TEXT, salt BLOB, verifier BLOB,
+          active INTEGER DEFAULT 1);
+        INSERT OR IGNORE INTO agents(id,login,name) VALUES(1,'admin','Администратор');
+        CREATE TABLE IF NOT EXISTS tickets(
+          id INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL, name TEXT, contact TEXT,
+          subject TEXT, category TEXT, priority TEXT DEFAULT 'normal', status TEXT DEFAULT 'new',
+          agent INTEGER REFERENCES agents, created INTEGER, updated INTEGER, waiting_since INTEGER,
+          first_reply INTEGER, rev INTEGER DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS messages(
+          id INTEGER PRIMARY KEY, ticket INTEGER REFERENCES tickets, kind TEXT, author TEXT,
+          body TEXT, created INTEGER, filename TEXT, data BLOB);
+        CREATE INDEX IF NOT EXISTS thread ON messages(ticket,id);
+        CREATE INDEX IF NOT EXISTS recent ON tickets(updated DESC,id DESC);
+        CREATE TABLE IF NOT EXISTS snippets(id INTEGER PRIMARY KEY, title TEXT, body TEXT, public INTEGER);
+        """)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    initialize()
+    yield
+    sessions.clear()
+    attempts.clear()
+
+
+app = FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+app.mount("/static",StaticFiles(directory=ROOT/"static"),name="static")
+
+
+@app.middleware("http")
+async def protect(req:Request,call_next):
+    path = req.url.path
+    if req.method=="POST":
+        size = req.headers.get("content-length","")
+        if not size.isdecimal() or len(size)>7 or int(size)>3000000 or "transfer-encoding" in req.headers:
+            return Response(status_code=413)
+        route = path.rstrip("/")
+        if route in ("/api/login","/api/v1/tickets","/api/v1/customer"):
+            now = time.monotonic()
+            key = (req.client.host,route)
+            for k in list(attempts):
+                if attempts[k][-1] <= now-60:
+                    del attempts[k]
+            hits = attempts.setdefault(key,deque())
+            while hits and hits[0]<=now-60:
+                hits.popleft()
+            if len(hits)>= (30 if route.endswith("customer") else 12):
+                return Response(status_code=429)
+            hits.append(now)
+    res = await call_next(req)
+    frames = "'self' "+ORIGIN if path=="/widget" else "'none'"
+    res.headers.update({"Cache-Control":"no-store","Referrer-Policy":"no-referrer",
+        "X-Content-Type-Options":"nosniff","Content-Security-Policy":
+        f"default-src 'self'; frame-ancestors {frames}; object-src 'none'; base-uri 'none'; form-action 'self'"})
+    return res
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(req,exc):
+    return JSONResponse({"detail":"Проверьте значения и длину полей"},422)
+
+
+@app.get("/")
+def index():
+    return FileResponse(ROOT/"static/index.html")
+
+
+@app.get("/widget")
+def widget():
+    return FileResponse(ROOT/"static/widget.html")
+
+
+@app.get("/logo.svg")
+def logo():
+    return FileResponse(ROOT/"assets/logo.svg")
+
+
+@app.get("/.well-known/bazaltix.json")
+def manifest():
+    return dict(id="desk",name="Bazaltix Desk",spec="1.0",version=VERSION,
+                api=["desk.tickets.v1"],accepts=[],publishes=[])
+
+
+@app.get("/api/health")
+def health():
+    with database() as db:
+        db.execute("SELECT id FROM tickets LIMIT 1")
+    return {"status":"ok","version":VERSION}
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid",str_strip_whitespace=True)
+
+
+class Login(Model):
+    login: str = Field(pattern=r"^[a-z0-9_.-]{1,40}$")
+    password: SecretStr = Field(max_length=256)
+
+
+def derive(password,salt):
+    return hashlib.scrypt(password,salt=salt,n=16384,r=8,p=1)
+
+
+@app.post("/api/login")
+def login(body:Login):
+    password = body.password.get_secret_value().encode()
+    with database() as db:
+        row = db.execute("SELECT * FROM agents WHERE login=? AND active=1",(body.login,)).fetchone()
+    if body.login=="admin":
+        valid = secrets.compare_digest(password,PASSWORD.encode())
+    else:
+        candidate = derive(password,row["salt"] if row else bytes(16))
+        valid = row and secrets.compare_digest(candidate,row["verifier"])
+    if not valid or not row:
+        raise HTTPException(401,"Неверный логин или пароль")
+    token = secrets.token_urlsafe(32)
+    now = time.monotonic()
+    with lock:
+        for key in list(sessions):
+            if sessions[key][1]<=now:
+                del sessions[key]
+        sessions[token] = (row["id"],now+43200)
+    return {"token":token}
+
+
+def staff(authorization:str=Header("")):
+    token = authorization.removeprefix("Bearer ")
+    with lock:
+        uid,until = sessions.get(token,(None,0))
+    if authorization.startswith("Bearer ") and until>time.monotonic():
+        with database() as db:
+            row = db.execute("SELECT id,name FROM agents WHERE id=? AND active=1",(uid,)).fetchone()
+            if row:
+                return dict(row)
+    raise HTTPException(401,"Войдите в Desk")
+
+
+@app.post("/api/logout")
+def logout(authorization:str=Header("")):
+    with lock:
+        sessions.pop(authorization.removeprefix("Bearer "),None)
+    return {"ok":True}
+
+
+def admin(user=Depends(staff)):
+    if user["id"]!=1:
+        raise HTTPException(403,"Нужен администратор")
+    return user
+
+
+class Agent(Login):
+    name: str = Field(min_length=1,max_length=70)
+
+
+@app.post("/api/v1/agents")
+def add_agent(body:Agent,user=Depends(admin)):
+    password = body.password.get_secret_value()
+    if len(password)<12:
+        raise HTTPException(422,"Минимум 12 символов в пароле")
+    salt = secrets.token_bytes(16)
+    verifier = derive(password.encode(),salt)
+    with database(True) as db:
+        if not db.execute("INSERT OR IGNORE INTO agents(login,name,salt,verifier) VALUES(?,?,?,?)",
+                          (body.login,body.name,salt,verifier)).rowcount:
+            raise HTTPException(409,"Этот логин уже занят")
+    return {"ok":True}
+
+
+@app.post("/api/v1/agents/{uid}/disable")
+def disable(uid:int,user=Depends(admin)):
+    if uid<=1:
+        raise HTTPException(403)
+    with database(True) as db:
+        db.execute("UPDATE agents SET active=0 WHERE id=?",(uid,))
+        db.execute("UPDATE tickets SET agent=NULL,rev=rev+1 WHERE agent=?",(uid,))
+    return {"ok":True}
+
+
+Category = Literal["service","billing","technical","other"]
+Status = Literal["new","active","waiting","closed"]
+Priority = Literal["normal","high","urgent"]
+
+
+class Message(Model):
+    text: str = Field(min_length=1,max_length=6000)
+    filename: str = Field(default="",max_length=140)
+    file: str = Field(default="",max_length=2796204)
+
+
+class Ticket(Message):
+    subject: str = Field(min_length=1,max_length=140)
+    name: str = Field(min_length=1,max_length=80)
+    contact: str = Field(default="",max_length=150)
+    category: Category = "other"
+
+
+def append(db,tid,kind,author,body,now):
+    data = None
+    if body.file or body.filename:
+        try:
+            data = base64.b64decode(body.file,validate=True)
+            if not 0<len(data)<=2097152 or not re.fullmatch(r"[\w .()-]+\.(?:png|jpe?g|pdf|txt)",body.filename,re.I):
+                raise ValueError()
+        except ValueError:
+            raise HTTPException(422,"Нужен PNG, JPG, PDF или TXT до 2 МиБ с простым именем")
+    db.execute("INSERT INTO messages(ticket,kind,author,body,created,filename,data) VALUES(?,?,?,?,?,?,?)",
+               (tid,kind,author,body.text,now,body.filename,data))
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+@app.post("/api/v1/tickets")
+def create(body:Ticket):
+    now = int(time.time())
+    key = secrets.token_urlsafe(32)
+    with database(True) as db:
+        tid = db.execute("""INSERT INTO tickets(digest,name,contact,subject,category,created,updated,waiting_since)
+          VALUES(?,?,?,?,?,?,?,?)""",(digest(key),body.name,body.contact,body.subject,body.category,now,now,now)).lastrowid
+        append(db,tid,"client",body.name,body,now)
+    return {"id":tid,"key":key}
+
+
+def customer(x_ticket:str=Header("")):
+    with database() as db:
+        row = db.execute("SELECT id FROM tickets WHERE digest=?",(digest(x_ticket),)).fetchone()
+    if not row:
+        raise HTTPException(404,"Проверьте личную ссылку на обращение")
+    return row["id"]
+
+
+def thread(db,tid,internal=False):
+    fields = "id,subject,category,status,created"
+    if internal:
+        fields += ",name,contact,agent,priority,waiting_since,first_reply,rev"
+    row = db.execute(f"SELECT {fields} FROM tickets WHERE id=?",(tid,)).fetchone()
+    if not row:
+        raise HTTPException(404)
+    clause = "" if internal else " AND kind IN ('client','reply')"
+    messages = db.execute("""SELECT id,kind,author,body,created,filename FROM messages
+                           WHERE ticket=?"""+clause+" ORDER BY id",(tid,))
+    return {**dict(row),"messages":list(map(dict,messages))}
+
+
+@app.get("/api/v1/customer")
+def read_customer(tid=Depends(customer)):
+    with database() as db:
+        return thread(db,tid)
+
+
+@app.post("/api/v1/customer")
+def respond(body:Message,tid=Depends(customer)):
+    now = int(time.time())
+    with database(True) as db:
+        row = db.execute("SELECT name FROM tickets WHERE id=?",(tid,)).fetchone()
+        append(db,tid,"client",row["name"],body,now)
+        db.execute("""UPDATE tickets SET status='active',updated=?,waiting_since=coalesce(waiting_since,?),
+                      rev=rev+1 WHERE id=?""",(now,now,tid))
+        return thread(db,tid)
+
+
+def file_response(db,mid,tid=None):
+    query = "SELECT data FROM messages WHERE id=? AND data IS NOT NULL"
+    args = [mid]
+    if tid is not None:
+        query += " AND ticket=? AND kind IN ('client','reply')"
+        args.append(tid)
+    row = db.execute(query,args).fetchone()
+    if not row:
+        raise HTTPException(404)
+    return Response(row["data"],media_type="application/octet-stream",headers={"Content-Disposition":"attachment"})
+
+
+@app.get("/api/v1/customer/files/{mid}")
+def public_file(mid:int,tid=Depends(customer)):
+    with database() as db:
+        return file_response(db,mid,tid)
+
+
+@app.get("/api/v1/files/{mid}")
+def staff_file(mid:int,user=Depends(staff)):
+    with database() as db:
+        return file_response(db,mid)
+
+
+@app.get("/api/v1/queue")
+def queue(q:str="",status:Status|None=None,agent:int|None=None,offset:int=0,user=Depends(staff)):
+    clauses,args = [],[]
+    if status:
+        clauses.append("status=?")
+        args.append(status)
+    if agent is not None:
+        clauses.append("coalesce(agent,0)=?")
+        args.append(agent)
+    if q.strip():
+        clauses.append("instr(fold(subject||' '||name||' '||contact||' #'||id),?)")
+        args.append(q.strip().casefold())
+    where = (" WHERE "+" AND ".join(clauses)) if clauses else ""
+    with database() as db:
+        db.create_function("fold",1,str.casefold)
+        rows = db.execute("""SELECT id,name,subject,status,priority,category,agent,updated,waiting_since
+            FROM tickets"""+where+""" ORDER BY status='closed',priority='urgent' DESC,priority='high' DESC,
+            updated DESC,id DESC LIMIT 41 OFFSET ?""",args+[max(0,offset)]).fetchall()
+        counts = dict(db.execute("SELECT status,count(*) FROM tickets GROUP BY status"))
+        agents = list(map(dict,db.execute("SELECT id,name,login,active FROM agents ORDER BY id")))
+        snippets = list(map(dict,db.execute("SELECT * FROM snippets ORDER BY title")))
+        return dict(items=[dict(r) for r in rows[:40]],more=len(rows)>40,counts=counts,agents=agents,
+                    user=user,hours=HOURS,version=VERSION,snippets=snippets)
+
+
+@app.get("/api/v1/tickets/{tid}")
+def detail(tid:int,user=Depends(staff)):
+    with database() as db:
+        return thread(db,tid,True)
+
+
+class Update(Model):
+    rev: int
+    status: Status
+    agent: int|None
+    priority: Priority
+    category: Category
+
+
+@app.post("/api/v1/tickets/{tid}")
+def update(tid:int,body:Update,user=Depends(staff)):
+    now = int(time.time())
+    with database(True) as db:
+        if body.agent and not db.execute("SELECT id FROM agents WHERE active=1 AND id=?",(body.agent,)).fetchone():
+            raise HTTPException(422,"Выберите активного сотрудника")
+        changed = db.execute("""UPDATE tickets SET status=?,agent=?,priority=?,category=?,updated=?,rev=rev+1,
+            waiting_since=CASE WHEN ? IN ('waiting','closed') THEN NULL ELSE coalesce(waiting_since,?) END
+            WHERE id=? AND rev=?""",(body.status,body.agent or None,body.priority,body.category,now,
+                                      body.status,now,tid,body.rev))
+        if not changed.rowcount:
+            raise HTTPException(409,"Обращение изменилось. Обновите карточку.")
+        return thread(db,tid,True)
+
+
+class Reply(Message):
+    rev:int
+    kind:Literal["note","reply"]
+
+
+@app.post("/api/v1/tickets/{tid}/messages")
+def reply(tid:int,body:Reply,user=Depends(staff)):
+    now = int(time.time())
+    with database(True) as db:
+        if not db.execute("UPDATE tickets SET rev=rev+1,updated=? WHERE id=? AND rev=?",
+                          (now,tid,body.rev)).rowcount:
+            raise HTTPException(409,"Есть изменения. Обновите карточку перед отправкой.")
+        append(db,tid,body.kind,user["name"],body,now)
+        if body.kind=="reply":
+            db.execute("""UPDATE tickets SET first_reply=coalesce(first_reply,?),waiting_since=NULL,
+                          status='waiting',agent=coalesce(agent,?) WHERE id=?""",(now,user["id"],tid))
+        return thread(db,tid,True)
+
+
+class Snippet(Model):
+    title:str = Field(min_length=1,max_length=100)
+    body:str = Field(min_length=1,max_length=4000)
+    public:bool = False
+
+
+@app.get("/api/v1/articles")
+def articles():
+    with database() as db:
+        return list(map(dict,db.execute("SELECT title,body FROM snippets WHERE public=1 ORDER BY title")))
+
+
+@app.post("/api/v1/snippets")
+def save(body:Snippet,user=Depends(admin)):
+    with database(True) as db:
+        db.execute("INSERT INTO snippets(title,body,public) VALUES(?,?,?)",(body.title,body.body,body.public))
+    return {"ok":True}
+
+
+@app.post("/api/v1/snippets/{sid}/delete")
+def delete(sid:int,user=Depends(admin)):
+    with database(True) as db:
+        db.execute("DELETE FROM snippets WHERE id=?",(sid,))
+    return {"ok":True}

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru" data-bz="desk"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Поддержка · Bazaltix Desk</title>
+<link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/static/style.css">
+<script defer src="/static/common.js"></script><script defer src="/static/widget.js"></script></head>
+<body><div role="alert" id="toast" hidden></div>
+<main class="widget">
+<div class="bar"><div class="brand"><img width="32" src="/logo.svg" alt="">Поддержка</div><button id="theme">Тема</button></div>
+<section class="bz-card" id="new" hidden>
+<h1>Напишите нам</h1><div id="faq"></div>
+<form id="submit">
+<label>Как к вам обращаться<input name="name" required maxlength="80"></label>
+<label>Телефон или почта · по желанию<input name="contact" maxlength="150"></label>
+<label>Категория<select id="category" name="category"></select></label>
+<label>Тема<input name="subject" required maxlength="140"></label>
+<label>Сообщение<textarea id="question" rows="5" required maxlength="6000"></textarea></label>
+<input id="attachment" type="file" accept=".png,.jpg,.jpeg,.pdf,.txt" aria-label="Вложение">
+<small>PNG, JPG, PDF или TXT до 2 МиБ</small>
+<p>После отправки сохраните личную ссылку. Ответы появятся на странице обращения.</p>
+<button class="primary">Отправить обращение</button>
+</form></section>
+<section class="bz-card" id="conversation" hidden>
+<div class="bar"><small id="ticket"></small><button id="refresh">Обновить</button></div>
+<h2 id="subject"></h2>
+<div class="linkbox"><label>Личная ссылка на переписку<input id="url" readonly></label><button id="copy">Скопировать</button><p>Сохраните ссылку. Любой, у кого она есть, сможет читать переписку и отвечать.</p></div>
+<div id="thread"></div>
+<form id="reply"><label>Дополнить обращение<textarea id="message" required rows="4" maxlength="6000"></textarea></label>
+<input id="file" type="file" accept=".png,.jpg,.jpeg,.pdf,.txt" aria-label="Вложение"><small>До 2 МиБ · PNG, JPG, PDF, TXT</small>
+<div class="bar"><button class="primary" id="send">Отправить</button><a href="/widget">Новое обращение</a></div></form></section>
+<small>Bazaltix Desk</small></main></body></html>

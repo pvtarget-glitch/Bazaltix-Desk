@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+umask 077
+if [ ! -e .env ]; then
+  password=$(openssl rand -hex 16)
+  (set -C; printf 'ADMIN_PASSWORD=%s\n' "$password" > .env)
+  printf 'Пароль администратора (сохранён в .env)  %s\n' "$password"
+fi
+docker compose up -d --build
+echo "Bazaltix Desk · панель / · клиентская форма /widget"
+docker compose port desk 8110

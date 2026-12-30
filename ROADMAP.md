@@ -2,32 +2,32 @@
 
 [README](README.md) · [English](#english) · [Bazaltix](https://github.com/pvtarget-glitch/Bazaltix-Foundation/blob/main/CATALOG.md)
 
-Порядок работ предварительный. Дата выпуска не назначена.
+В 0.1.0 работает виджет с личной ссылкой. Далее — почта, Telegram и интеграции с Forms и CRM.
 
-- [ ] **1.** Создать очередь тикетов с категориями, приоритетами и исполнителями.
-- [ ] **2.** Разделить публичные ответы и внутренние заметки. Добавить вложения и шаблоны ответов.
-- [ ] **3.** Подключить почту, Telegram и виджет для стороннего сайта.
-- [ ] **4.** Добавить базу знаний, контроль времени ответа и страницу статуса обращения.
-- [ ] **5.** Проверить, что клиент видит только своё обращение и не получает внутренних комментариев.
+- [x] **1.** Создать очередь тикетов с категориями, приоритетами и исполнителями.
+- [x] **2.** Разделить публичные ответы и внутренние заметки. Добавить вложения и шаблоны ответов.
+- [ ] **3.** Подключить почту и Telegram. Виджет для сайта готов.
+- [x] **4.** Добавить базу знаний, контроль времени ответа и страницу статуса обращения.
+- [x] **5.** Проверить, что клиент видит только своё обращение и не получает внутренних комментариев.
 
 ### Сценарий приёмки
 
-Клиент пишет через виджет на сайте. Оператор назначает исполнителя, оставляет внутренний комментарий и отправляет клиенту ответ со ссылкой на статус обращения.
+Клиент пишет через виджет на сайте. Оператор назначает исполнителя, оставляет внутренний комментарий и отправляет ответ. Клиент открывает его по ссылке, полученной при подаче обращения.
 
 Сначала проверить этот сценарий без дополнительных интеграций. После отключения связанного сервиса локальные данные должны оставаться доступными.
 
 ## English
 
-The order is provisional. No release date has been set.
+Version 0.1.0 includes the widget and private status links. Email, Telegram, Forms and CRM integrations are planned.
 
-- [ ] **1.** Build a ticket queue with categories, priorities and assignees.
-- [ ] **2.** Separate public replies from internal notes. Add attachments and saved replies.
-- [ ] **3.** Connect email, Telegram and a widget for third-party websites.
-- [ ] **4.** Add a knowledge base, response time tracking and a ticket status page.
-- [ ] **5.** Verify that customers see only their own tickets and never receive internal notes.
+- [x] **1.** Build a ticket queue with categories, priorities and assignees.
+- [x] **2.** Separate public replies from internal notes. Add attachments and saved replies.
+- [ ] **3.** Connect email and Telegram. The embeddable widget is available.
+- [x] **4.** Add a knowledge base, response time tracking and a ticket status page.
+- [x] **5.** Verify that customers see only their own tickets and never receive internal notes.
 
 ### Acceptance scenario
 
-A customer writes through a website widget. An agent assigns the ticket, leaves an internal note and sends a reply with a status link.
+A customer writes through a website widget. An agent assigns the ticket, leaves an internal note and sends a reply. The customer uses the private link issued on submission.
 
 Verify the standalone scenario before enabling any optional integration. After disconnecting a partner, local data must remain accessible.

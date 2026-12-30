@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru" data-bz="desk"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bazaltix Desk · Поддержка</title>
+<link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/static/style.css">
+<script defer src="/static/common.js"></script><script defer src="/static/desk.js"></script></head>
+<body><div role="alert" id="toast" hidden></div>
+<form id="login" class="bz-card narrow" hidden>
+<img width="44" src="/logo.svg" alt=""><h1>Bazaltix Desk</h1><p>Вход в службу поддержки</p>
+<label>Логин<input name="login" required autocomplete="username" value="admin"></label>
+<label>Пароль<input type="password" name="password" required autocomplete="current-password"></label>
+<button class="primary">Войти</button><a href="/widget">Оставить обращение</a></form>
+<div id="app" hidden>
+<header><div class="brand"><img width="34" src="/logo.svg" alt=""> Bazaltix Desk <small id="version"></small></div>
+<nav><button id="inbox">Обращения</button><button id="settings">Команда и ответы</button><a href="/widget" target="_blank" rel="noopener">Виджет</a></nav>
+<div class="row"><span id="who"></span><button id="theme">Тема</button><button id="logout">Выйти</button></div></header>
+<main id="workspace">
+<div class="bar"><h1>Обращения</h1><button id="refresh">Обновить</button></div>
+<div id="filters"></div>
+<div class="split">
+<section class="panel" id="rail">
+<div class="tools"><input type="search" id="query" placeholder="Поиск по теме, клиенту или №" aria-label="Поиск"><select id="owner" aria-label="Исполнитель"></select></div>
+<div id="queue"></div><div class="bar pages"><button id="prev">← Назад</button><button id="next">Дальше →</button></div>
+</section>
+<section class="panel" id="card">
+<div id="empty"><img src="/logo.svg" width="56" alt=""><h2>Выберите обращение</h2><p>Здесь появятся переписка и данные клиента.</p><a href="/widget" target="_blank" rel="noopener">Открыть форму клиента</a></div>
+<div id="detail" hidden>
+<div class="bar"><small id="ticket"></small><button id="back">К списку ↑</button></div>
+<h2 id="subject"></h2><p id="client"></p>
+<form id="properties"><label>Статус<select id="status"></select></label><label>Исполнитель<select id="agent"></select></label>
+<label>Приоритет<select id="priority"></select></label><label>Категория<select id="category"></select></label>
+<button>Сохранить</button></form>
+<div id="thread"></div>
+<button type="button" class="active" hidden id="updates">Есть изменения · Обновить переписку</button>
+<form id="reply">
+<div class="bar"><div class="row"><button type="button" id="public">Ответ клиенту</button><button id="note" type="button">Заметка</button></div>
+<select id="preset" aria-label="Шаблон ответа"></select></div>
+<textarea id="message" rows="4" required maxlength="6000" aria-label="Текст сообщения"></textarea>
+<div class="bar"><input id="file" type="file" accept=".png,.jpg,.jpeg,.pdf,.txt" aria-label="Прикрепить файл"><button id="send" class="primary"></button></div>
+<small>Один файл до 2 МиБ · PNG, JPG, PDF, TXT</small>
+</form>
+</div></section></div></main>
+<main id="manage" hidden>
+<h1>Команда и ответы</h1>
+<div class="split">
+<section class="bz-card"><h2>Сотрудники</h2><div id="team"></div>
+<form id="addAgent"><h3>Новый оператор</h3><label>Имя для клиентов<input name="name" maxlength="70" required></label>
+<label>Логин<input name="login" pattern="[a-z0-9_.\-]{1,40}" placeholder="ivan" required></label>
+<label>Пароль<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" placeholder="От 12 символов" required></label>
+<button class="primary">Добавить сотрудника</button></form></section>
+<section class="bz-card"><h2>Шаблоны и база знаний</h2><p>Шаблоны доступны всей команде. Опубликованные статьи также видны в виджете.</p>
+<div id="snippets"></div>
+<form id="addSnippet"><label>Заголовок<input name="title" maxlength="100" required></label><label>Текст<textarea name="body" rows="6" maxlength="4000" required></textarea></label>
+<label class="row"><input type="checkbox" name="public">Опубликовать в виджете для всех</label><button class="primary">Сохранить ответ</button></form>
+</section></div></main></div></body></html>
