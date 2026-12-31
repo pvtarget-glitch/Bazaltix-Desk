@@ -2,7 +2,7 @@
 
 # Bazaltix Desk
 
-**0.3.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
+**0.4.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
 
 Служба поддержки для небольшой команды. Клиенты пишут через форму на сайте и следят за обращением по личной ссылке. Операторы работают в общей очереди. Один контейнер, SQLite, без обязательных внешних сервисов.
 
@@ -176,3 +176,10 @@ Version 0.3.0 adds WebSocket updates, typing indicators, read receipts and optio
 [Каталог приложений · Application catalog](https://github.com/pvtarget-glitch/Bazaltix-Foundation/blob/main/CATALOG.md)
 
 [Foundation](https://github.com/pvtarget-glitch/Bazaltix-Foundation) · [CMS](https://github.com/pvtarget-glitch/Bazaltix-CMS) · [CRM](https://github.com/pvtarget-glitch/Bazaltix-CRM) · [Forms](https://github.com/pvtarget-glitch/Bazaltix-Forms) · [Docs](https://github.com/pvtarget-glitch/Bazaltix-Docs) · [Portal](https://github.com/pvtarget-glitch/Bazaltix-Portal) · [Analytics](https://github.com/pvtarget-glitch/Bazaltix-Analytics) · [Monitor](https://github.com/pvtarget-glitch/Bazaltix-Monitor) · [Hub](https://github.com/pvtarget-glitch/Bazaltix-Hub) · [Flow](https://github.com/pvtarget-glitch/Bazaltix-Flow)
+
+
+## Единый вход через Bazaltix Hub
+
+По умолчанию выключен. Для подключения используйте [инструкцию Hub](https://github.com/pvtarget-glitch/Bazaltix-Hub/blob/main/SSO.md) и команду `python3 pair.py enable desk` в каталоге Hub. Укажите логин действующего сотрудника. Права остаются такими же, как при локальном входе. Билет действует 30 секунд и используется один раз. Сеанс продукта действует до 15 минут. Локальный вход продолжает работать при остановке Hub. Не публикуйте .env и резервные копии.
+
+Optional [Hub sign-in](https://github.com/pvtarget-glitch/Bazaltix-Hub/blob/main/SSO.md) is disabled by default. Local authentication remains independent. Hub grants an existing local identity for up to 15 minutes.

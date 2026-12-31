@@ -1,3 +1,4 @@
+import hub_login
 """Bazaltix Desk. One workspace, one process, one SQLite volume."""
 import asyncio
 import json
@@ -29,7 +30,7 @@ DB = ROOT / "data/desk.sqlite"
 PASSWORD = os.getenv("ADMIN_PASSWORD","")
 ORIGIN = os.getenv("WIDGET_ORIGIN","").rstrip("/")
 HOURS = int(os.getenv("RESPONSE_HOURS","4"))
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 sessions = {}
 lock = Lock()
 attempts = {}
@@ -185,14 +186,18 @@ def login(body:Login):
         valid = row and secrets.compare_digest(candidate,row["verifier"])
     if not valid or not row:
         raise HTTPException(401,"Неверный логин или пароль")
+    return {"token":issue_session(row["id"],43200)}
+
+
+def issue_session(uid,ttl):
     token = secrets.token_urlsafe(32)
     now = time.monotonic()
     with lock:
         for key in list(sessions):
             if sessions[key][1]<=now:
                 del sessions[key]
-        sessions[token] = (row["id"],now+43200)
-    return {"token":token}
+        sessions[token] = (uid,now+ttl)
+    return token
 
 
 def staff(authorization:str=Header("")):
@@ -517,3 +522,13 @@ def customer_read(body:Read,tid=Depends(customer)):
 @app.post("/api/v1/tickets/{tid}/read")
 def agent_read(tid:int,body:Read,user=Depends(staff)):
     return mark_read(tid,body.last,True)
+
+
+def hub_session(account,ttl):
+    with database() as db:
+        row=db.execute("SELECT id FROM agents WHERE login=? AND active=1",(account,)).fetchone()
+    if row:
+        return issue_session(row["id"],ttl)
+
+
+hub_login.install(app,"desk","desk",lambda:DB,hub_session)

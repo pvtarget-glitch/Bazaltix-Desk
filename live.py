@@ -1,5 +1,6 @@
 """One event loop per installation. Only invalidations and transient presence go over WS."""
 import asyncio
+import anyio
 import json
 import sqlite3
 from urllib.parse import urlsplit
@@ -153,7 +154,9 @@ async def serve(ws:WebSocket,authenticate):
     finally:
         for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks,return_exceptions=True)
+        # Finish cleanup even if the ASGI request scope is cancelled on disconnect.
+        with anyio.CancelScope(shield=True):
+            await asyncio.gather(*tasks,return_exceptions=True)
         if peer:
             hub.peers.discard(peer)
             hub.presence(peer.room)

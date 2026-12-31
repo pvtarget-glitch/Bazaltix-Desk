@@ -7,3 +7,4 @@
 !assets/logo.svg
 !channels.py
 !live.py
+!hub_login.py

@@ -5,6 +5,8 @@ services:
     ports:
       - "127.0.0.1:${DESK_PORT:-8110}:8110"
     environment:
+      BAZALTIX_HUB_KEY: "${BAZALTIX_HUB_KEY:-}"
+      BAZALTIX_HUB_ORIGIN: "${BAZALTIX_HUB_ORIGIN:-}"
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Run ./setup.sh first}"
       WIDGET_ORIGIN: "${WIDGET_ORIGIN:-}"
       RESPONSE_HOURS: "${RESPONSE_HOURS:-4}"
