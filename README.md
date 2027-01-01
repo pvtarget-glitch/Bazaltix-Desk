@@ -2,11 +2,17 @@
 
 # Bazaltix Desk
 
-**0.6.1** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
+**0.7.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
 
 Служба поддержки для небольшой команды. Клиенты пишут через форму на сайте и следят за обращением по личной ссылке. Операторы работают в общей очереди. Один контейнер, SQLite, без обязательных внешних сервисов.
 
 ![Очередь и переписка на тестовых данных](assets/preview.png)
+
+## Создание обращений из Flow
+
+На карте Hub 0.14.0 выберите Flow → Desk и разрешите создание обращений. При ручной установке задайте отдельный FLOW_WRITE_KEY из `openssl rand -hex 32` в .env обоих приложений. В Flow укажите DESK_URL. Перезапустите изменённые приложения. Ключ FLOW_KEY сохраняет только право чтения событий.
+
+POST /api/v1/flow/tickets принимает заголовки X-Flow-Write-Key и Idempotency-Key (32 строчные шестнадцатеричные цифры) и поля name, contact, subject, text. Повтор с тем же ID возвращает прежний номер. Flow запрещает создание обращения по событию Desk для предотвращения цикла.
 
 ## Установка на Linux
 
@@ -196,6 +202,8 @@ Telegram и почта используют локальную очередь. �
 Для новых обращений задайте логин действующего сотрудника в настройках Desk в Hub или через MONITOR_AGENT в .env. По умолчанию и при недоступном исполнителе используется администратор. При сбое в очереди появится техническое обращение высокого приоритета. Почтовое уведомление идёт на общий SMTP_TO, если оно настроено. Восстановление добавляет внутреннюю заметку о длительности и закрывает обращение. Повторная доставка того же события не дублирует запись.
 
 ## English
+
+Use a separate FLOW_WRITE_KEY for creating tickets. FLOW_KEY remains read-only.
 
 Desk 0.6.0 accepts optional Monitor incidents, assigns high-priority tickets to MONITOR_AGENT (default admin) and closes them with a downtime note on recovery. Configure MONITOR_KEY via Hub or follow the Monitor README.
 

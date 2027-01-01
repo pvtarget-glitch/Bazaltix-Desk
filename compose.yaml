@@ -7,6 +7,7 @@ services:
     environment:
       BAZALTIX_HUB_KEY: "${BAZALTIX_HUB_KEY:-}"
       BAZALTIX_HUB_ORIGIN: "${BAZALTIX_HUB_ORIGIN:-}"
+      FLOW_WRITE_KEY: "${FLOW_WRITE_KEY:-}"
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Run ./setup.sh first}"
       WIDGET_ORIGIN: "${WIDGET_ORIGIN:-}"
       RESPONSE_HOURS: "${RESPONSE_HOURS:-4}"

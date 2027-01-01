@@ -30,7 +30,7 @@ DB = ROOT / "data/desk.sqlite"
 PASSWORD = os.getenv("ADMIN_PASSWORD","")
 ORIGIN = os.getenv("WIDGET_ORIGIN","").rstrip("/")
 HOURS = int(os.getenv("RESPONSE_HOURS","4"))
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 sessions = {}
 lock = Lock()
 attempts = {}
@@ -152,7 +152,7 @@ def logo():
 @app.get("/.well-known/bazaltix.json")
 def manifest():
     return dict(id="desk",name="Bazaltix Desk",spec="1.0",version=VERSION,
-                api=["desk.tickets.v1","desk.crm.read.v1"],accepts=["monitor.incident.v1"],publishes=["desk.ticket.created.v1"])
+                api=["desk.tickets.v1","desk.crm.read.v1"],accepts=["monitor.incident.v1","desk.ticket.create.v1"],publishes=["desk.ticket.created.v1"])
 
 
 @app.get("/api/health")
@@ -178,6 +178,35 @@ def flow_feed(after:int | None=None,x_flow_key:str=Header("")):
             raise HTTPException(422,"Недопустимый номер")
         rows=db.execute("SELECT id,category,priority FROM tickets WHERE id>? ORDER BY id LIMIT 100",(after,)).fetchall()
         return dict(cursor=rows[-1]["id"] if rows else after,events=[dict(row) for row in rows])
+
+
+def flow_writer(x_flow_write_key:str=Header("")):
+    key=os.getenv("FLOW_WRITE_KEY","")
+    if not re.fullmatch("[a-f0-9]{64}",key) or not secrets.compare_digest(key.encode(),x_flow_write_key.encode()):
+        raise HTTPException(403,"Запись из Flow отключена")
+
+
+class FlowTicket(Model):
+    name:str=Field(min_length=1,max_length=80)
+    contact:str=Field(min_length=1,max_length=160)
+    subject:str=Field(min_length=1,max_length=150)
+    text:str=Field(min_length=1,max_length=4000)
+
+
+@app.get("/api/v1/flow/write-check",dependencies=[Depends(flow_writer)])
+def flow_check():
+    return {"service":"desk","scope":"tickets:create"}
+
+
+@app.post("/api/v1/flow/tickets",dependencies=[Depends(flow_writer)])
+def create_from_flow(body:FlowTicket,idempotency_key:str=Header("")):
+    if not re.fullmatch("[a-f0-9]{32}",idempotency_key):
+        raise HTTPException(422,"Некорректный ID")
+    external="flow:"+idempotency_key
+    with database(True) as db:
+        old=db.execute("SELECT ticket FROM sources WHERE external=?",(external,)).fetchone()
+        tid=old[0] if old else channels.external(db,"flow",external,body.name,body.contact,body.subject,body.text)
+        return {"ticket":tid}
 
 
 def monitor_auth(x_monitor_key:str=Header("")):

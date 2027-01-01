@@ -227,3 +227,15 @@ class Desk(unittest.TestCase):
         view = self.client.get("/api/v1/customer",headers={"X-Ticket":second}).raise_for_status().json()
         self.assertNotIn("history",view)
         self.assertNotIn("order",view)
+
+    def test_flow_distinct_writer_and_retries(self):
+        path="/api/v1/flow/tickets"
+        data=dict(name="Customer",contact="123",subject="Test",text="Message")
+        headers={"X-Flow-Write-Key":"b"*64,"Idempotency-Key":"c"*32}
+        with patch.dict("os.environ",FLOW_KEY="a"*64,FLOW_WRITE_KEY="b"*64):
+            self.assertEqual(self.client.post(path,json=data,headers={"X-Flow-Key":"a"*64}).status_code,403)
+            self.assertEqual(self.client.get(path,headers=headers).status_code,403)
+            for _ in range(2):
+                self.assertEqual(self.client.post(path,json=data,headers=headers).raise_for_status().json(),{"ticket":1})
+            with main.database() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM tickets").fetchone()[0],1)

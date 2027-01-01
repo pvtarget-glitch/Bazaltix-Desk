@@ -1,5 +1,7 @@
 # Bazaltix Desk · Roadmap
 
+0.7.0 · Создание обращений из Flow.
+
 0.6.0 · Автоматическое назначение и закрытие обращений от Monitor.
 
 [README](README.md) · [English](#english) · [Bazaltix](https://github.com/pvtarget-glitch/Bazaltix-Foundation/blob/main/CATALOG.md)
