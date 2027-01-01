@@ -30,7 +30,7 @@ DB = ROOT / "data/desk.sqlite"
 PASSWORD = os.getenv("ADMIN_PASSWORD","")
 ORIGIN = os.getenv("WIDGET_ORIGIN","").rstrip("/")
 HOURS = int(os.getenv("RESPONSE_HOURS","4"))
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 sessions = {}
 lock = Lock()
 attempts = {}
@@ -69,6 +69,9 @@ def initialize():
           subject TEXT, category TEXT, priority TEXT DEFAULT 'normal', status TEXT DEFAULT 'new',
           agent INTEGER REFERENCES agents, created INTEGER, updated INTEGER, waiting_since INTEGER,
           first_reply INTEGER, rev INTEGER DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS notify_jobs(ref TEXT PRIMARY KEY,ticket INTEGER,due INTEGER,tries INTEGER DEFAULT 0);
+        DROP TRIGGER IF EXISTS enqueue_notify;
+        DELETE FROM notify_jobs WHERE tries>=5 AND due<unixepoch()-2592000;
         CREATE TABLE IF NOT EXISTS monitor_recoveries(ticket INTEGER PRIMARY KEY REFERENCES tickets);
         CREATE TABLE IF NOT EXISTS messages(
           id INTEGER PRIMARY KEY, ticket INTEGER REFERENCES tickets, kind TEXT, author TEXT,
@@ -77,6 +80,9 @@ def initialize():
         CREATE INDEX IF NOT EXISTS recent ON tickets(updated DESC,id DESC);
         CREATE TABLE IF NOT EXISTS snippets(id INTEGER PRIMARY KEY, title TEXT, body TEXT, public INTEGER);
         """)
+        if channels.notify_config():
+            db.execute("""CREATE TRIGGER enqueue_notify AFTER INSERT ON tickets BEGIN
+                INSERT INTO notify_jobs(ref,ticket,due) VALUES(lower(hex(randomblob(16))),NEW.id,0); END""")
 
 
 @asynccontextmanager
@@ -86,6 +92,8 @@ async def lifespan(app):
     async with httpx.AsyncClient(timeout=12,trust_env=False) as client:
         app.state.client = client
         tasks = channels.start(database,client)
+        if channels.notify_config():
+            tasks.append(asyncio.create_task(channels.notify_worker(database,client)))
         try:
             yield
         finally:
@@ -152,7 +160,7 @@ def logo():
 @app.get("/.well-known/bazaltix.json")
 def manifest():
     return dict(id="desk",name="Bazaltix Desk",spec="1.0",version=VERSION,
-                api=["desk.tickets.v1","desk.crm.read.v1"],accepts=["monitor.incident.v1","desk.ticket.create.v1"],publishes=["desk.ticket.created.v1"])
+                api=["desk.tickets.v1","desk.crm.read.v1"],accepts=["monitor.incident.v1","desk.ticket.create.v1"],publishes=["desk.ticket.created.v1","notify.send.v1"])
 
 
 @app.get("/api/health")

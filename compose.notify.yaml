@@ -1,0 +1,11 @@
+services:
+  desk:
+    networks:
+      default: {}
+      notify: {}
+    environment:
+      NOTIFY_URL: http://notify:8170
+networks:
+  notify:
+    external: true
+    name: "${NOTIFY_NETWORK}"

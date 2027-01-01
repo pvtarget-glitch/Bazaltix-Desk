@@ -13,6 +13,8 @@ services:
       RESPONSE_HOURS: "${RESPONSE_HOURS:-4}"
       MONITOR_KEY: "${MONITOR_KEY:-}"
       FLOW_KEY: "${FLOW_KEY:-}"
+      NOTIFY_URL: "${NOTIFY_URL:-}"
+      NOTIFY_KEY: "${NOTIFY_KEY:-}"
       MONITOR_AGENT: "${MONITOR_AGENT:-admin}"
       CRM_URL: "${CRM_URL:-}"
       CRM_KEY: "${CRM_KEY:-}"

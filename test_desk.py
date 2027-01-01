@@ -239,3 +239,24 @@ class Desk(unittest.TestCase):
                 self.assertEqual(self.client.post(path,json=data,headers=headers).raise_for_status().json(),{"ticket":1})
             with main.database() as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM tickets").fetchone()[0],1)
+
+    def test_direct_notify(self):
+        with patch.dict("os.environ",NOTIFY_KEY="d"*64,NOTIFY_URL="http://notify:8170"):
+            main.initialize()
+            with main.database(True) as db:
+                db.execute("INSERT INTO tickets(digest,subject) VALUES('abc','private')")
+            refs=[]
+            def respond(request):
+                refs.append(request.headers["Idempotency-Key"])
+                self.assertNotIn(b"private",request.content)
+                self.assertIn(b"ticket.created",request.content)
+                return httpx.Response(503 if len(refs)==1 else 202,json={"accepted":1})
+            async def check():
+                async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+                    self.assertTrue(await channels.notify_once(main.database,client))
+                    with main.database(True) as db:
+                        db.execute("UPDATE notify_jobs SET due=0")
+                    self.assertTrue(await channels.notify_once(main.database,client))
+                    self.assertFalse(await channels.notify_once(main.database,client))
+            asyncio.run(check())
+            self.assertEqual(refs[0],refs[1])

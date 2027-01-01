@@ -10,6 +10,7 @@ fi
 set -- -f compose.yaml
 if grep -q '^CRM_NETWORK=.' .env; then set -- "$@" -f compose.crm.yaml; fi
 if grep -q '^FORMS_NETWORK=.' .env; then set -- "$@" -f compose.forms.yaml; fi
+if grep -q '^NOTIFY_NETWORK=.' .env; then set -- "$@" -f compose.notify.yaml; fi
 docker compose "$@" up -d --build
 echo "Bazaltix Desk · панель / · клиентская форма /widget"
 docker compose "$@" port desk 8110

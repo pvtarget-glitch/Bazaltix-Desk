@@ -479,3 +479,46 @@ def install_reader(app,database,admin):
                                            (tid,str(oid),CRM)).fetchone():
                 raise HTTPException(404)
         return {"items":list(map(dict,reversed(rows[:50]))),"more":len(rows)>50}
+
+
+def notify_config():
+    import re
+    url=os.getenv("NOTIFY_URL","").rstrip("/")
+    key=os.getenv("NOTIFY_KEY","")
+    if (re.fullmatch("[0-9a-f]{64}",key) and
+        re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?|http://(?:localhost|127\.0\.0\.1|notify):[0-9]{1,5}",url)):
+        return url,key
+    return None
+
+
+async def notify_once(database,client):
+    import time
+    url,key=notify_config()
+    with database() as db:
+        row=db.execute("SELECT * FROM notify_jobs WHERE due<=? AND tries<5 ORDER BY due LIMIT 1",
+                       (int(time.time()),)).fetchone()
+    if not row:
+        return False
+    try:
+        r=await client.post(url+"/api/v1/send",headers={"Authorization":"Bearer "+key,
+            "Idempotency-Key":row["ref"]},json=dict(event="ticket.created",title="Новое обращение",
+            message=f"Обращение №{row['ticket']}"))
+        success=r.status_code==202 and bool(r.json().get("accepted"))
+    except (httpx.HTTPError,ValueError,AttributeError):
+        success=False
+    with database(True) as db:
+        if success:
+            db.execute("DELETE FROM notify_jobs WHERE ref=?",(row["ref"],))
+        else:
+            db.execute("UPDATE notify_jobs SET tries=tries+1,due=? WHERE ref=?",
+                       (int(time.time())+30*2**row["tries"],row["ref"]))
+    return True
+
+
+async def notify_worker(database,client):
+    while True:
+        try:
+            busy=await notify_once(database,client)
+        except Exception:
+            busy=False
+        await asyncio.sleep(.2 if busy else 2)
