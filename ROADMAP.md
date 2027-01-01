@@ -2,6 +2,8 @@
 
 [README](README.md) · [English](#english) · [Bazaltix](https://github.com/pvtarget-glitch/Bazaltix-Foundation/blob/main/CATALOG.md)
 
+В 0.5.0 добавлены ручная привязка заказа и чтение публичной переписки в CRM.
+
 В 0.3.0 добавлены живая переписка, отметки прочтения и переподключение.
 
 В 0.2.0 добавлены интеграции Forms и CRM, уведомления команды, личные чаты Telegram, журнал и статистика.
@@ -20,6 +22,8 @@
 Сначала проверить этот сценарий без дополнительных интеграций. После отключения связанного сервиса локальные данные должны оставаться доступными.
 
 ## English
+
+Version 0.5.0 adds manual order linking and scoped conversation history in CRM.
 
 Version 0.3.0 adds live chat, read receipts and reconnection.
 

@@ -2,7 +2,7 @@
 
 # Bazaltix Desk
 
-**0.4.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
+**0.5.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
 
 Служба поддержки для небольшой команды. Клиенты пишут через форму на сайте и следят за обращением по личной ссылке. Операторы работают в общей очереди. Один контейнер, SQLite, без обязательных внешних сервисов.
 
@@ -143,6 +143,28 @@ CRM_KEY=
 
 Если заказ уже отправляется из Forms, создание вручную блокируется. Desk получает ID при синхронизации. В случае ошибки повторите отправку в Forms. Оба приложения должны использовать одну организацию CRM.
 
+### Просмотр обращений в CRM
+
+Desk 0.5.0 и CRM 1.1.0-beta.5 поддерживают отдельное подключение для чтения переписки. Пользователи могут работать с обоими продуктами без Hub. По умолчанию просмотр из CRM выключен.
+
+1. Создайте резервные копии обоих приложений. Владелец CRM в разделе «Интеграции → API» создаёт отдельный ключ с правом `orders:status`. Для создания новых заказов из Desk дополнительно нужно `orders:create`. Если рабочий CRM_KEY с нужными правами уже сохранён в Desk, он будет использован повторно.
+2. Обновите две запущенные стандартные установки Docker Compose в соседних каталогах.
+
+```bash
+cd ~/Projects/Bazaltix-Desk &&
+git pull --ff-only &&
+git -C ../Bazaltix-CRM pull --ff-only &&
+python3 link_crm.py enable
+```
+
+3. При запросе вставьте ключ CRM в терминале. Скрипт проверит его по хешу в локальной базе CRM, определит организацию, создаст отдельный ключ чтения, обновит оба файла .env и пересоберёт сервисы. После ошибки сборки устраните причину и повторите команду.
+4. В CRM скопируйте **ID заказа** из сохранённой карточки. В Desk под администратором откройте нужное обращение, нажмите **Привязать существующий заказ**, вставьте ID и проверьте клиента перед подтверждением. Ручную связь можно удалить кнопкой **Отвязать заказ**. Привязка не создаёт дубликаты клиентов и заказов. Уже связанные заказы из Desk и Forms появляются автоматически, если адрес CRM совпадает с сохранённым.
+5. В CRM владелец выбранной организации открывает **Bazaltix Desk** в карточке клиента или заказа. Доступны статус обращения, переход к заказу и публичные сообщения. Вложения обозначаются без имени и содержимого. Заметки, личные ссылки, контакты из заявки и журнал действий остаются в Desk. Просмотр не меняет отметки прочтения. Обновление выполняется по кнопке. После удаления привязки обновите список.
+
+Чтобы отключить чтение в CRM, выполните `python3 link_crm.py disable`. Это сохраняет связи, переписку и исходящий CRM_KEY. Отзыв исходящего ключа сам по себе не отключает чтение. Чтобы полностью разъединить продукты, отключите чтение, отзовите ключ в CRM, уберите CRM_KEY и CRM_NETWORK из .env Desk и перезапустите Desk командой `./setup.sh`.
+
+Для раздельных хостов задайте CRM_URL и CRM_KEY в Desk. Сгенерируйте отдельное значение командой `openssl rand -hex 32` и укажите одинаковый CRM_DESK_KEY в обоих .env. В CRM укажите CRM_DESK_ORG с UUID организации и CRM_DESK_URL с HTTPS-адресом Desk без пути и завершающего слеша. Пересоздайте контейнеры. Храните ключи и резервные копии в закрытом месте. Используйте один экземпляр Desk для одной доверенной организации.
+
 ### Telegram
 
 Задайте `TELEGRAM_TOKEN` выделенного бота из @BotFather. Для него нужен исходящий доступ к Telegram, без конкурирующего обработчика или активного webhook. Используется long polling. Клиент пишет боту в личном чате, проверяет состояние через `/status`. Новое сообщение после закрытия заводит следующее обращение. Публичный ответ уходит в тот же чат. Группы и вложения Telegram пока не поддерживаются. Заметки остаются в Desk.
@@ -168,6 +190,8 @@ Telegram и почта используют локальную очередь. �
 Bazaltix Desk is a standalone help desk with a Russian interface. Run `./setup.sh` with Docker Compose v2 and OpenSSL. Sign in as `admin` at [localhost:8110](http://127.0.0.1:8110) using the generated password. Keep the .env file private. The [customer form](http://127.0.0.1:8110/widget) issues a private bearer link. Anyone with that link can read and reply to that conversation. Save the link before closing the form.
 
 All agents share one queue. Only administrators manage users and saved replies. Notes and their attachments are staff-only. Published articles appear in the widget. Back up the entire /app/data volume while the service is stopped. Set WIDGET_ORIGIN to the embedding site's origin, use HTTPS and configure rate limits before exposing the service. Version 0.2.0 adds team metrics, an activity log, optional CRM order creation and status, automatic import from one Forms form (up to 50 recent replies on first sync), private Telegram text chats and SMTP alerts for staff. Configure only the required channels in .env and run ./setup.sh again.
+
+Version 0.5.0 adds manual order linking and optional read-only ticket history in CRM client and order cards. Run `python3 link_crm.py enable` for standard sibling installations. Use `disable` to revoke read access without removing outgoing order integration.
 
 Version 0.3.0 adds WebSocket updates, typing indicators, read receipts and optional alerts. Use one worker and forward WebSocket upgrades for /api/live. Visible tabs poll every five seconds when disconnected.
 

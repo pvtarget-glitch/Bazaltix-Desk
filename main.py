@@ -30,7 +30,7 @@ DB = ROOT / "data/desk.sqlite"
 PASSWORD = os.getenv("ADMIN_PASSWORD","")
 ORIGIN = os.getenv("WIDGET_ORIGIN","").rstrip("/")
 HOURS = int(os.getenv("RESPONSE_HOURS","4"))
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 sessions = {}
 lock = Lock()
 attempts = {}
@@ -151,7 +151,7 @@ def logo():
 @app.get("/.well-known/bazaltix.json")
 def manifest():
     return dict(id="desk",name="Bazaltix Desk",spec="1.0",version=VERSION,
-                api=["desk.tickets.v1"],accepts=[],publishes=[])
+                api=["desk.tickets.v1","desk.crm.read.v1"],accepts=[],publishes=[])
 
 
 @app.get("/api/health")

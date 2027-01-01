@@ -12,6 +12,7 @@ services:
       RESPONSE_HOURS: "${RESPONSE_HOURS:-4}"
       CRM_URL: "${CRM_URL:-}"
       CRM_KEY: "${CRM_KEY:-}"
+      CRM_DESK_KEY: "${CRM_DESK_KEY:-}"
       FORMS_URL: "${FORMS_URL:-}"
       FORMS_ID: "${FORMS_ID:-}"
       FORMS_PASSWORD: "${FORMS_PASSWORD:-}"

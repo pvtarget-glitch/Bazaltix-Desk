@@ -13,7 +13,7 @@ from email.message import EmailMessage
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 CRM = os.getenv("CRM_URL","").rstrip("/")
@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS sources(
 CREATE INDEX IF NOT EXISTS conversations ON sources(chat,ticket);
 CREATE TABLE IF NOT EXISTS orders(
  ticket INTEGER PRIMARY KEY REFERENCES tickets, event TEXT, oid TEXT, stage TEXT, destination TEXT);
+CREATE INDEX IF NOT EXISTS linked_orders ON orders(oid,destination);
+CREATE TABLE IF NOT EXISTS manual_links(ticket INTEGER PRIMARY KEY REFERENCES tickets);
 CREATE TABLE IF NOT EXISTS cursor(key TEXT PRIMARY KEY,value TEXT);
 CREATE TABLE IF NOT EXISTS outbox(
  id INTEGER PRIMARY KEY, channel TEXT, destination TEXT, peer TEXT, body TEXT, due INTEGER, attempts INTEGER DEFAULT 0);
@@ -86,7 +88,8 @@ def answered(db,tid,text):
 def metadata(db,tid):
     src = db.execute("SELECT source,pending FROM sources WHERE ticket=?",(tid,)).fetchone()
     order = db.execute("SELECT oid,stage,event FROM orders WHERE ticket=?",(tid,)).fetchone()
-    return dict(source=src["source"] if src else "widget",pending=bool(src and src["pending"]),
+    manual=bool(db.execute("SELECT 1 FROM manual_links WHERE ticket=?",(tid,)).fetchone())
+    return dict(manual=manual,source=src["source"] if src else "widget",pending=bool(src and src["pending"]),
                 order=order and order["oid"],stage=order and order["stage"],retry=bool(order and not order["oid"]),
                 crm=bool(CRM and KEY),history=list(map(dict,db.execute(
                     "SELECT created,actor,action,detail FROM events WHERE ticket=? ORDER BY id DESC LIMIT 100",(tid,)))))
@@ -307,6 +310,7 @@ class Order(BaseModel):
 
 
 def install(app,database,staff,admin):
+    install_reader(app,database,admin)
     @app.post("/api/v1/forms/sync")
     async def sync(user=Depends(admin)):
         if not (FORM and FORMS and PASSWORD):
@@ -365,8 +369,14 @@ def install(app,database,staff,admin):
         except Exception:
             raise HTTPException(502,"Нет подтверждения CRM. Проверьте адрес, права ключа и повторите запрос.") from None
         with database(True) as db:
-            db.execute("UPDATE orders SET oid=?,event=NULL,stage=coalesce(?,stage),destination=? WHERE ticket=?",
-                       (oid,stage,CRM,tid))
+            if action=="stage":
+                # A manual link may have changed while the CRM request was in flight.
+                if not db.execute("UPDATE orders SET stage=?,destination=? WHERE ticket=? AND oid=?",
+                                  (stage,CRM,tid,oid)).rowcount:
+                    raise HTTPException(409,"Заказ изменился. Обновите обращение")
+            else:
+                db.execute("UPDATE orders SET oid=?,event=NULL,destination=? WHERE ticket=? AND oid IS NULL",
+                           (oid,CRM,tid))
             log(db,user,action,tid,stage or oid)
         return {"order":oid,"stage":stage}
 
@@ -400,3 +410,72 @@ def install(app,database,staff,admin):
                         channels={k:(health.get(k,"enabled") if enabled else "off") for k,enabled in (
                         ("telegram",BOT),("email",MAIL and HOST and SENDER),("forms",FORM and FORMS and PASSWORD),
                         ("crm",KEY and CRM))})
+
+
+class Lookup(BaseModel):
+    orders: list[UUID] = Field(min_length=1,max_length=100)
+    offset: int = Field(default=0,ge=0,le=2147483647)
+
+
+def reader(authorization:str=Header("")):
+    key = os.getenv("CRM_DESK_KEY","")
+    if not CRM or not re.fullmatch("[a-f0-9]{64}",key) or not secrets.compare_digest(
+            authorization.encode(),("Bearer "+key).encode()):
+        raise HTTPException(403)
+
+
+def install_reader(app,database,admin):
+    @app.post("/api/v1/tickets/{tid}/order/{oid}")
+    async def attach(tid:int,oid:UUID,user=Depends(admin)):
+        if not CRM or not KEY:
+            raise HTTPException(400,"Настройте CRM")
+        try:
+            row = await request(app.state.client,CRM,"v1/orders/"+str(oid),KEY)
+            if UUID(row["id"])!=oid or row["stage"] not in ("new","active","done","cancelled"):
+                raise ValueError()
+        except (httpx.HTTPError,ValueError,TypeError,KeyError):
+            raise HTTPException(502,"Проверьте ID заказа и право orders:status") from None
+        with database(True) as db:
+            if not db.execute("SELECT 1 FROM tickets WHERE id=?",(tid,)).fetchone():
+                raise HTTPException(404)
+            if db.execute("SELECT 1 FROM sources WHERE ticket=? AND pending=1",(tid,)).fetchone():
+                raise HTTPException(409,"Заказ передаёт Forms")
+            if not db.execute("INSERT OR IGNORE INTO orders(ticket,oid,stage,destination) VALUES(?,?,?,?)",
+                              (tid,str(oid),row["stage"],CRM)).rowcount:
+                raise HTTPException(409,"Связь уже существует или заказ создаётся")
+            db.execute("INSERT INTO manual_links(ticket) VALUES(?)",(tid,))
+            log(db,user,"linked",tid,str(oid))
+        return {"ok":True}
+
+    @app.post("/api/v1/tickets/{tid}/unlink/{oid}")
+    def detach(tid:int,oid:UUID,user=Depends(admin)):
+        with database(True) as db:
+            if not db.execute("""DELETE FROM orders WHERE ticket=? AND oid=? AND
+                ticket IN (SELECT ticket FROM manual_links)""",(tid,str(oid))).rowcount:
+                raise HTTPException(409,"Разрешено удалить только ручную привязку")
+            db.execute("DELETE FROM manual_links WHERE ticket=?",(tid,))
+            log(db,user,"unlinked",tid,str(oid))
+        return {"ok":True}
+
+    @app.post("/api/v1/crm/tickets")
+    def lookup(body:Lookup,access=Depends(reader)):
+        ids = [str(oid) for oid in body.orders]
+        marks = ",".join("?" for _ in ids)
+        with database() as db:
+            rows = db.execute(f"""SELECT t.id,t.subject,t.status,t.updated,o.oid AS "orderId"
+                FROM orders o JOIN tickets t ON o.ticket=t.id
+                WHERE o.destination=? AND o.oid IN ({marks})
+                ORDER BY t.updated DESC,t.id DESC LIMIT 41 OFFSET ?""",(CRM,*ids,body.offset)).fetchall()
+        return {"items":list(map(dict,rows[:40])),"more":len(rows)>40}
+
+    @app.get("/api/v1/crm/orders/{oid}/tickets/{tid}")
+    def messages(oid:UUID,tid:int,before:int=Query(default=0,ge=0,le=9007199254740991),access=Depends(reader)):
+        with database() as db:
+            rows = db.execute("""SELECT m.id,m.kind,m.author,m.body,m.created,m.filename IS NOT NULL AS attachment
+                FROM messages m JOIN orders o ON o.ticket=m.ticket
+                WHERE m.ticket=? AND o.oid=? AND o.destination=? AND m.kind IN ('client','reply')
+                AND (?=0 OR m.id<?) ORDER BY m.id DESC LIMIT 51""",(tid,str(oid),CRM,before,before)).fetchall()
+            if not rows and not db.execute("SELECT 1 FROM orders WHERE ticket=? AND oid=? AND destination=?",
+                                           (tid,str(oid),CRM)).fetchone():
+                raise HTTPException(404)
+        return {"items":list(map(dict,reversed(rows[:50]))),"more":len(rows)>50}

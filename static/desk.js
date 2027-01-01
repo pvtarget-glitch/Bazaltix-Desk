@@ -186,7 +186,7 @@ async function startup(){
   const tid=location.hash.match(/^#ticket=(\d+)$/)?.[1]
   if(tid)await openTicket(Number(tid))
 }
-const actions={created:'Обращение создано',customer:'Сообщение клиента',reply:'Ответ клиенту',note:'Внутренняя заметка',closed:'Закрытие',update:'Изменение',agent:'Добавлен оператор',disable:'Отключён оператор',snippet:'Добавлен шаблон',delete:'Удалён шаблон',sync:'Импорт Forms',link:'Новая личная ссылка',linked:'Привязка CRM',stage:'Этап CRM',export:'Запрос заказа CRM',retry:'Повторная отправка'}
+const actions={created:'Обращение создано',customer:'Сообщение клиента',reply:'Ответ клиенту',note:'Внутренняя заметка',closed:'Закрытие',update:'Изменение',agent:'Добавлен оператор',disable:'Отключён оператор',snippet:'Добавлен шаблон',delete:'Удалён шаблон',sync:'Импорт Forms',link:'Новая личная ссылка',unlinked:'Связь с CRM удалена',linked:'Привязка CRM',stage:'Этап CRM',export:'Запрос заказа CRM',retry:'Повторная отправка'}
 const stages={new:'Новый',active:'В работе',done:'Выполнен',cancelled:'Отменён'}
 function historyRows(target,events){
   target.replaceChildren()
@@ -222,6 +222,22 @@ function connections(t){
   }
   if(t.pending){box.append(el('small','Ожидаем номер заказа от Forms'));return}
   if(t.order)box.append(el('small','CRM · '+t.order+(t.stage?' · '+(stages[t.stage]||t.stage):'')))
+  if(state.user.id===1 && (t.manual || (t.crm&&!t.order&&!t.retry))){
+    box.append(button(t.manual?'Отвязать заказ':'Привязать существующий заказ',async e=>{
+      const id=t.manual?t.order:prompt('Вставьте ID из карточки заказа CRM')?.trim()
+      if(!id)return
+      if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))return notice('Неверный ID заказа')
+      if(!confirm(t.manual?'Удалить только связь? Заказ и обращение останутся.':
+        'Проверьте клиента. Владелец CRM сможет читать переписку обращения #'+t.id+' по заказу '+id+'. Продолжить?'))return
+      const btn=e.currentTarget
+      btn.disabled=true
+      try{
+        await api('v1/tickets/'+t.id+(t.manual?'/unlink/':'/order/')+id,{})
+        notice(t.manual?'Связь удалена':'Заказ привязан')
+        if(selected===t)await openTicket(t.id,false)
+      }finally{btn.disabled=false}
+    }))
+  }
   if(t.crm)box.append(button(t.order?'Обновить этап':t.retry?'Повторить запрос CRM':'Создать заказ CRM',async e=>{
     let phone=''
     if(!t.order&&!t.retry){
