@@ -30,7 +30,7 @@ DB = ROOT / "data/desk.sqlite"
 PASSWORD = os.getenv("ADMIN_PASSWORD","")
 ORIGIN = os.getenv("WIDGET_ORIGIN","").rstrip("/")
 HOURS = int(os.getenv("RESPONSE_HOURS","4"))
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 sessions = {}
 lock = Lock()
 attempts = {}
@@ -69,6 +69,7 @@ def initialize():
           subject TEXT, category TEXT, priority TEXT DEFAULT 'normal', status TEXT DEFAULT 'new',
           agent INTEGER REFERENCES agents, created INTEGER, updated INTEGER, waiting_since INTEGER,
           first_reply INTEGER, rev INTEGER DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS monitor_recoveries(ticket INTEGER PRIMARY KEY REFERENCES tickets);
         CREATE TABLE IF NOT EXISTS messages(
           id INTEGER PRIMARY KEY, ticket INTEGER REFERENCES tickets, kind TEXT, author TEXT,
           body TEXT, created INTEGER, filename TEXT, data BLOB);
@@ -151,7 +152,7 @@ def logo():
 @app.get("/.well-known/bazaltix.json")
 def manifest():
     return dict(id="desk",name="Bazaltix Desk",spec="1.0",version=VERSION,
-                api=["desk.tickets.v1","desk.crm.read.v1"],accepts=[],publishes=[])
+                api=["desk.tickets.v1","desk.crm.read.v1"],accepts=["monitor.incident.v1"],publishes=[])
 
 
 @app.get("/api/health")
@@ -163,6 +164,53 @@ def health():
 
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid",str_strip_whitespace=True)
+
+
+def monitor_auth(x_monitor_key:str=Header("")):
+    token=os.getenv("MONITOR_KEY","")
+    if not re.fullmatch("[a-f0-9]{64}",token) or not secrets.compare_digest(token.encode(),x_monitor_key.encode()):
+        raise HTTPException(403,"Проверьте подключение Monitor")
+
+
+@app.get("/api/v1/monitor/check")
+def monitor_check(auth=Depends(monitor_auth)):
+    return {"id":"desk","api":"monitor.incident.v1"}
+
+
+class Incident(Model):
+    incident:str=Field(pattern=r"^[a-f0-9]{32}$")
+    service:str=Field(min_length=1,max_length=80,pattern=r"^[^\x00-\x1f]+$")
+    started:int=Field(ge=0,le=32503680000)
+    recovered:int|None=Field(default=None,ge=0,le=32503680000)
+
+
+@app.post("/api/v1/monitor/incidents")
+def receive_incident(body:Incident,auth=Depends(monitor_auth)):
+    if body.recovered is not None and body.recovered<body.started:
+        raise HTTPException(422,"Проверьте время инцидента")
+    ref="monitor:"+body.incident
+    with database(True) as db:
+        row=db.execute("SELECT ticket,EXISTS(SELECT 1 FROM monitor_recoveries r WHERE r.ticket=sources.ticket) AS recovered FROM sources WHERE source='monitor' AND external=?",(ref,)).fetchone()
+        if not row:
+            start=time.strftime("%d.%m.%Y %H:%M UTC",time.gmtime(body.started))
+            tid=channels.external(db,"monitor",ref,"Bazaltix Monitor","","Сбой · "+body.service,
+                                  f"Сервис «{body.service}» недоступен с {start}.")
+            login=os.getenv("MONITOR_AGENT") or "admin"
+            owner=db.execute("SELECT id FROM agents WHERE login=? AND active=1",(login,)).fetchone()
+            db.execute("UPDATE tickets SET priority='high',category='technical',agent=? WHERE id=?",
+                       (owner[0] if owner else 1,tid))
+        else:
+            tid=row["ticket"]
+        if body.recovered is not None and not (row and row["recovered"]):
+            elapsed=body.recovered-body.started
+            now=int(time.time())
+            text=f"Доступ восстановлен. Простой {elapsed//60} мин {elapsed%60} с."
+            db.execute("INSERT INTO messages(ticket,kind,author,body,created) VALUES(?,'note','Bazaltix Monitor',?,?)",
+                       (tid,text,now))
+            db.execute("UPDATE tickets SET status='closed',waiting_since=NULL,rev=rev+1,updated=? WHERE id=?",(now,tid))
+            db.execute("INSERT INTO monitor_recoveries(ticket) VALUES(?)",(tid,))
+            channels.log(db,None,"closed",tid,'{"status":"closed"}')
+        return {"ticket":tid,"incident":body.incident}
 
 
 class Login(Model):

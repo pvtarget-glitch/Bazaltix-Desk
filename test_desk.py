@@ -22,6 +22,25 @@ class Desk(unittest.TestCase):
         self.client = self.enterContext(TestClient(main.app))
         self.auth = self.login("admin",password)
 
+    def test_monitor_lifecycle(self):
+        url="/api/v1/monitor/incidents"
+        key=secrets.token_hex(32)
+        auth={"X-Monitor-Key":key}
+        body=dict(incident="a"*32,service="Сайт",started=1000)
+        with patch.dict("os.environ",MONITOR_KEY=key,MONITOR_AGENT="unknown"):
+            self.assertEqual(self.client.post(url,json=body,headers=self.auth).status_code,403)
+            self.client.get("/api/v1/monitor/check",headers=auth).raise_for_status()
+            for end in (None,None,1300,1300,None):
+                result=self.client.post(url,json={**body,"recovered":end},headers=auth).raise_for_status().json()
+                self.assertEqual(result["ticket"],1)
+            ticket=self.client.get("/api/v1/tickets/1",headers=self.auth).json()
+            self.assertEqual((ticket["agent"],ticket["source"],ticket["priority"],ticket["status"]),(1,"monitor","high","closed"))
+            self.assertEqual(len(ticket["messages"]),2)
+            self.assertIn("5 мин",ticket["messages"][1]["body"])
+            self.assertEqual(self.client.get("/api/v1/queue",headers=auth).status_code,401)
+            self.client.post(url,json={**body,"incident":"b"*32,"recovered":1300},headers=auth).raise_for_status()
+            self.assertEqual(self.client.get("/api/v1/tickets/2",headers=self.auth).json()["status"],"closed")
+
     def login(self,username,password):
         data = self.client.post("/api/login",json=dict(login=username,password=password)).raise_for_status().json()
         return {"Authorization":"Bearer "+data["token"]}

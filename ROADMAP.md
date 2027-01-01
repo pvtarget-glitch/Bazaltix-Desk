@@ -1,5 +1,7 @@
 # Bazaltix Desk · Roadmap
 
+0.6.0 · Автоматическое назначение и закрытие обращений от Monitor.
+
 [README](README.md) · [English](#english) · [Bazaltix](https://github.com/pvtarget-glitch/Bazaltix-Foundation/blob/main/CATALOG.md)
 
 В 0.5.0 добавлены ручная привязка заказа и чтение публичной переписки в CRM.
@@ -22,6 +24,8 @@
 Сначала проверить этот сценарий без дополнительных интеграций. После отключения связанного сервиса локальные данные должны оставаться доступными.
 
 ## English
+
+Desk 0.6.0 accepts optional Monitor incidents, assigns high-priority tickets to MONITOR_AGENT (default admin) and closes them with a downtime note on recovery. Configure MONITOR_KEY via Hub or follow the Monitor README.
 
 Version 0.5.0 adds manual order linking and scoped conversation history in CRM.
 

@@ -209,7 +209,7 @@ function historyRows(target,events){
 function connections(t){
   const box=$('connections')
   box.replaceChildren()
-  const src={telegram:'Telegram · текстовый чат',forms:'Bazaltix Forms',widget:'Виджет'}
+  const src={monitor:'Bazaltix Monitor · автоматическое обращение',telegram:'Telegram · текстовый чат',forms:'Bazaltix Forms',widget:'Виджет'}
   box.append(el('small',src[t.source]))
   historyRows($('history'),t.history)
   if(t.source==='forms'){

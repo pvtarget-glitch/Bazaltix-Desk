@@ -2,7 +2,7 @@
 
 # Bazaltix Desk
 
-**0.5.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
+**0.6.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
 
 Служба поддержки для небольшой команды. Клиенты пишут через форму на сайте и следят за обращением по личной ссылке. Операторы работают в общей очереди. Один контейнер, SQLite, без обязательных внешних сервисов.
 
@@ -185,7 +185,15 @@ PUBLIC_URL=https://support.example.org
 
 Telegram и почта используют локальную очередь. После шести неудачных попыток задание останавливается. Устраните причину и нажмите «Повторить отправку» в обзоре. Смена бота или почтового адресата не перенаправляет старые сообщения новому получателю. После сетевого сбоя возможна повторная доставка. Отметка «Настроено» означает наличие конфигурации, успешная доставка проверяется отдельно.
 
+## Инциденты Monitor
+
+Подключите [Monitor 0.2.0](https://github.com/pvtarget-glitch/Bazaltix-Monitor) на карте Hub 0.12.1 или задайте общий ключ по инструкции Monitor. Без MONITOR_KEY приём отключён. Ключ в заголовке X-Monitor-Key разрешает проверку связи через GET /api/v1/monitor/check и передачу событий через POST /api/v1/monitor/incidents.
+
+Для новых обращений задайте логин действующего сотрудника в настройках Desk в Hub или через MONITOR_AGENT в .env. По умолчанию и при недоступном исполнителе используется администратор. При сбое в очереди появится техническое обращение высокого приоритета. Почтовое уведомление идёт на общий SMTP_TO, если оно настроено. Восстановление добавляет внутреннюю заметку о длительности и закрывает обращение. Повторная доставка того же события не дублирует запись.
+
 ## English
+
+Desk 0.6.0 accepts optional Monitor incidents, assigns high-priority tickets to MONITOR_AGENT (default admin) and closes them with a downtime note on recovery. Configure MONITOR_KEY via Hub or follow the Monitor README.
 
 Bazaltix Desk is a standalone help desk with a Russian interface. Run `./setup.sh` with Docker Compose v2 and OpenSSL. Sign in as `admin` at [localhost:8110](http://127.0.0.1:8110) using the generated password. Keep the .env file private. The [customer form](http://127.0.0.1:8110/widget) issues a private bearer link. Anyone with that link can read and reply to that conversation. Save the link before closing the form.
 
