@@ -22,6 +22,20 @@ class Desk(unittest.TestCase):
         self.client = self.enterContext(TestClient(main.app))
         self.auth = self.login("admin",password)
 
+    def test_flow_feed(self):
+        path="/api/v1/flow/tickets"
+        key=secrets.token_hex(32)
+        headers={"X-Flow-Key":key}
+        self.assertEqual(self.client.get(path,headers=headers).status_code,403)
+        with patch.dict("os.environ",FLOW_KEY=key):
+            with main.database(True) as db:
+                channels.external(db,"monitor","test","Private","","Private","Hidden")
+            self.assertEqual(self.client.get(path,headers=headers).json(),dict(cursor=1,events=[]))
+            page=self.client.get(path+"?after=0",headers=headers).json()
+            self.assertEqual(set(page["events"][0]),{"id","priority","category"})
+            self.assertEqual(self.client.get(path+"?after=1",headers=headers).json()["events"],[])
+            self.assertEqual(self.client.get("/api/v1/queue",headers=headers).status_code,401)
+
     def test_monitor_lifecycle(self):
         url="/api/v1/monitor/incidents"
         key=secrets.token_hex(32)

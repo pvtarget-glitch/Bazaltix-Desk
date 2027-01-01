@@ -30,7 +30,7 @@ DB = ROOT / "data/desk.sqlite"
 PASSWORD = os.getenv("ADMIN_PASSWORD","")
 ORIGIN = os.getenv("WIDGET_ORIGIN","").rstrip("/")
 HOURS = int(os.getenv("RESPONSE_HOURS","4"))
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 sessions = {}
 lock = Lock()
 attempts = {}
@@ -152,7 +152,7 @@ def logo():
 @app.get("/.well-known/bazaltix.json")
 def manifest():
     return dict(id="desk",name="Bazaltix Desk",spec="1.0",version=VERSION,
-                api=["desk.tickets.v1","desk.crm.read.v1"],accepts=["monitor.incident.v1"],publishes=[])
+                api=["desk.tickets.v1","desk.crm.read.v1"],accepts=["monitor.incident.v1"],publishes=["desk.ticket.created.v1"])
 
 
 @app.get("/api/health")
@@ -164,6 +164,20 @@ def health():
 
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid",str_strip_whitespace=True)
+
+
+@app.get("/api/v1/flow/tickets")
+def flow_feed(after:int | None=None,x_flow_key:str=Header("")):
+    key=os.getenv("FLOW_KEY","")
+    if not re.fullmatch("[a-f0-9]{64}",key) or not secrets.compare_digest(key.encode(),x_flow_key.encode()):
+        raise HTTPException(403,"Проверьте подключение Flow")
+    with database() as db:
+        if after is None:
+            return dict(cursor=db.execute("SELECT COALESCE(MAX(id),0) FROM tickets").fetchone()[0],events=[])
+        if not 0<=after<2**63:
+            raise HTTPException(422,"Недопустимый номер")
+        rows=db.execute("SELECT id,category,priority FROM tickets WHERE id>? ORDER BY id LIMIT 100",(after,)).fetchall()
+        return dict(cursor=rows[-1]["id"] if rows else after,events=[dict(row) for row in rows])
 
 
 def monitor_auth(x_monitor_key:str=Header("")):
