@@ -30,7 +30,7 @@ DB = ROOT / "data/desk.sqlite"
 PASSWORD = os.getenv("ADMIN_PASSWORD","")
 ORIGIN = os.getenv("WIDGET_ORIGIN","").rstrip("/")
 HOURS = int(os.getenv("RESPONSE_HOURS","4"))
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 sessions = {}
 lock = Lock()
 attempts = {}
@@ -658,4 +658,19 @@ def workspace_tasks(account):
 
 hub_login.install_feed(app,"desk",lambda:DB,workspace_tasks,"workspace")
 hub_login.install_feed(app,"desk",lambda:DB,inbox_events)
+def search_hub(account,query):
+    with database() as db:
+        agent=db.execute("SELECT id FROM agents WHERE login=? AND active=1",(account,)).fetchone()
+        if not agent:
+            return None
+        db.create_function("fold",1,str.casefold)
+        rows=db.execute("""SELECT id,subject FROM tickets
+            WHERE (?=1 OR agent=? OR agent IS NULL)
+            AND instr(fold(subject||' '||name||' '||contact||' #'||id),?)
+            ORDER BY id=? DESC,updated DESC,id DESC LIMIT 10""",
+            (agent[0],agent[0],query.casefold(),query.lstrip('#')))
+        return [dict(kind="ticket",obj=str(i),title=subject[:120]) for i,subject in rows]
+
+
+hub_login.install_search(app,"desk",lambda:DB,search_hub)
 hub_login.install(app,"desk","desk",lambda:DB,hub_session)
