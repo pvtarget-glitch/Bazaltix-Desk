@@ -30,7 +30,7 @@ DB = ROOT / "data/desk.sqlite"
 PASSWORD = os.getenv("ADMIN_PASSWORD","")
 ORIGIN = os.getenv("WIDGET_ORIGIN","").rstrip("/")
 HOURS = int(os.getenv("RESPONSE_HOURS","4"))
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 sessions = {}
 lock = Lock()
 attempts = {}
@@ -672,5 +672,17 @@ def search_hub(account,query):
         return [dict(kind="ticket",obj=str(i),title=subject[:120]) for i,subject in rows]
 
 
-hub_login.install_search(app,"desk",lambda:DB,search_hub)
+def client_links(account,orders,org):
+    marks=",".join("?" for _ in orders)
+    with database() as db:
+        agent=db.execute("SELECT id FROM agents WHERE login=? AND active=1",(account,)).fetchone()
+        if not agent:
+            return None
+        rows=db.execute(f"""SELECT o.oid,t.id,t.subject FROM orders o JOIN tickets t ON o.ticket=t.id
+            WHERE o.oid IN ({marks}) AND o.destination=? AND (?=1 OR t.agent=? OR t.agent IS NULL)
+            ORDER BY t.updated DESC,t.id DESC LIMIT 21""",(*orders,channels.CRM,agent[0],agent[0]))
+        return [dict(order=oid,kind="ticket",obj=str(i),title=subject[:120]) for oid,i,subject in rows]
+
+
+hub_login.install_search(app,"desk",lambda:DB,search_hub,client_links)
 hub_login.install(app,"desk","desk",lambda:DB,hub_session)
