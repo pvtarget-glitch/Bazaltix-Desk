@@ -22,6 +22,21 @@ class Desk(unittest.TestCase):
         self.client = self.enterContext(TestClient(main.app))
         self.auth = self.login("admin",password)
 
+    def test_inbox_scope(self):
+        for _ in range(3):
+            self.create()
+        with main.database(True) as db:
+            db.execute("INSERT INTO agents(id,login,name) VALUES(2,'operator','Example')")
+            db.execute("UPDATE tickets SET agent=id WHERE id<=2")
+        self.assertEqual(self.client.get("/api/hub/inbox").status_code,403)
+        items=main.inbox_events('operator')
+        self.assertEqual([r['obj'] for r in items],['3','2'])
+        self.assertEqual(set(items[0]),{'at','kind','obj','id'})
+        self.assertEqual(len(main.inbox_events('admin')),3)
+        with main.database(True) as db:
+            db.execute("UPDATE agents SET active=0 WHERE id=2")
+        self.assertIsNone(main.inbox_events('operator'))
+
     def test_flow_feed(self):
         path="/api/v1/flow/tickets"
         key=secrets.token_hex(32)

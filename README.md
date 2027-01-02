@@ -2,11 +2,17 @@
 
 # Bazaltix Desk
 
-**0.8.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
+**0.9.0** · [English](#english) · [Roadmap](ROADMAP.md) · [MIT](LICENSE) · `#06B6D4`
 
 Служба поддержки для небольшой команды. Клиенты пишут через форму на сайте и следят за обращением по личной ссылке. Операторы работают в общей очереди. Один контейнер, SQLite, без обязательных внешних сервисов.
 
 ![Очередь и переписка на тестовых данных](assets/preview.png)
+
+## Личная лента [Hub 0.19.0](https://github.com/pvtarget-glitch/Bazaltix-Hub/blob/main/SSO.md)
+
+Desk показывает в Hub сообщения клиентов. Сотруднику видны назначенные ему обращения и общая очередь без исполнителя, администратору доступны все обращения. Тексты и вложения остаются в Desk.
+
+Подключение по желанию. Настройте единый вход и назначьте пользователю локальную учётную запись. Hub запрашивает до 30 событий за последние 30 дней. Для самостоятельной работы ничего менять не нужно.
 
 ## Создание обращений из Flow
 
@@ -203,7 +209,7 @@ Telegram и почта используют локальную очередь. �
 
 ## Прямые уведомления через [Notify](https://github.com/pvtarget-glitch/Bazaltix-Notify)
 
-Для локального подключения доступен [мастер Hub 0.18.0](https://github.com/pvtarget-glitch/Bazaltix-Hub#notify). Обновите Notify до 0.4.0, добавьте получателя, откройте на карте Desk → Notify и нажмите «Подключение». Агент настроит ключ и перезапустит Desk после подтверждения. При первой автоматической настройке не создавайте одноимённый источник вручную.
+Для локального подключения доступен [мастер Hub 0.19.0](https://github.com/pvtarget-glitch/Bazaltix-Hub#notify). Обновите Notify до 0.4.0, добавьте получателя, откройте на карте Desk → Notify и нажмите «Подключение». Агент настроит ключ и перезапустит Desk после подтверждения. При первой автоматической настройке не создавайте одноимённый источник вручную.
 
 **Ручная настройка**
 
@@ -218,7 +224,9 @@ NOTIFY_KEY=ключ_источника_Desk
 
 ## English
 
-Desk 0.8.0 optionally sends new ticket numbers to Notify. Set NOTIFY_NETWORK and NOTIFY_KEY as above and run ./setup.sh.
+Optional Hub 0.19.0 inbox integration uses existing SSO mappings. Local operation is unchanged.
+
+Desk 0.9.0 optionally sends new ticket numbers to Notify. Set NOTIFY_NETWORK and NOTIFY_KEY as above and run ./setup.sh.
 
 Use a separate FLOW_WRITE_KEY for creating tickets. FLOW_KEY remains read-only.
 

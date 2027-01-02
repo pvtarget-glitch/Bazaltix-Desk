@@ -30,7 +30,7 @@ DB = ROOT / "data/desk.sqlite"
 PASSWORD = os.getenv("ADMIN_PASSWORD","")
 ORIGIN = os.getenv("WIDGET_ORIGIN","").rstrip("/")
 HOURS = int(os.getenv("RESPONSE_HOURS","4"))
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 sessions = {}
 lock = Lock()
 attempts = {}
@@ -630,4 +630,18 @@ def hub_session(account,ttl):
         return issue_session(row["id"],ttl)
 
 
+def inbox_events(account):
+    with database() as db:
+        agent=db.execute("SELECT id FROM agents WHERE login=? AND active=1",(account,)).fetchone()
+        if not agent:
+            return None
+        args=(agent[0],agent[0])
+        rows=db.execute("""SELECT m.id,m.created,CASE WHEN t.priority IN ('urgent','high') THEN 'urgent' ELSE 'ticket' END,m.ticket
+            FROM messages m JOIN tickets t ON m.ticket=t.id
+            WHERE m.kind='client' AND (?=1 OR t.agent=? OR t.agent IS NULL)
+            ORDER BY m.id DESC LIMIT 30""",args)
+        return [dict(id=i,at=at,kind=kind,obj=str(obj)) for i,at,kind,obj in rows if at]
+
+
+hub_login.install_feed(app,"desk",lambda:DB,inbox_events)
 hub_login.install(app,"desk","desk",lambda:DB,hub_session)
