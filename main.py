@@ -30,7 +30,7 @@ DB = ROOT / "data/desk.sqlite"
 PASSWORD = os.getenv("ADMIN_PASSWORD","")
 ORIGIN = os.getenv("WIDGET_ORIGIN","").rstrip("/")
 HOURS = int(os.getenv("RESPONSE_HOURS","4"))
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 sessions = {}
 lock = Lock()
 attempts = {}
@@ -643,5 +643,19 @@ def inbox_events(account):
         return [dict(id=i,at=at,kind=kind,obj=str(obj)) for i,at,kind,obj in rows if at]
 
 
+def workspace_tasks(account):
+    with database() as db:
+        agent=db.execute("SELECT id FROM agents WHERE login=? AND active=1",(account,)).fetchone()
+        if not agent:
+            return None
+        rows=db.execute("""SELECT id,status,priority,updated FROM tickets
+            WHERE agent=? AND status!='closed'
+            ORDER BY priority='urgent' DESC,priority='high' DESC,updated DESC,id DESC LIMIT 30""",
+            (agent[0],))
+        return [dict(kind="task",obj=str(i),status=status,priority=priority,at=at)
+                for i,status,priority,at in rows]
+
+
+hub_login.install_feed(app,"desk",lambda:DB,workspace_tasks,"workspace")
 hub_login.install_feed(app,"desk",lambda:DB,inbox_events)
 hub_login.install(app,"desk","desk",lambda:DB,hub_session)

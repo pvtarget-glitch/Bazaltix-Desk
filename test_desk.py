@@ -29,6 +29,11 @@ class Desk(unittest.TestCase):
             db.execute("INSERT INTO agents(id,login,name) VALUES(2,'operator','Example')")
             db.execute("UPDATE tickets SET agent=id WHERE id<=2")
         self.assertEqual(self.client.get("/api/hub/inbox").status_code,403)
+        self.assertEqual([r['obj'] for r in main.workspace_tasks('operator')],['2'])
+        self.assertEqual([r['obj'] for r in main.workspace_tasks('admin')],['1'])
+        with main.database(True) as db:
+            db.execute("UPDATE tickets SET status='closed' WHERE id=2")
+        self.assertEqual(main.workspace_tasks('operator'),[])
         items=main.inbox_events('operator')
         self.assertEqual([r['obj'] for r in items],['3','2'])
         self.assertEqual(set(items[0]),{'at','kind','obj','id'})
@@ -36,6 +41,7 @@ class Desk(unittest.TestCase):
         with main.database(True) as db:
             db.execute("UPDATE agents SET active=0 WHERE id=2")
         self.assertIsNone(main.inbox_events('operator'))
+        self.assertIsNone(main.workspace_tasks('operator'))
 
     def test_flow_feed(self):
         path="/api/v1/flow/tickets"
